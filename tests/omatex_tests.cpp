@@ -818,6 +818,66 @@ private slots:
         QCOMPARE(place.value(QStringLiteral("line")).toInt(), 20);
     }
 
+    void templatesCompileCleanly() {
+        // /doc and /slides, what Ctrl+T offers an empty document, build as
+        // they are: no errors and no warnings.
+        if (QStandardPaths::findExecutable(QStringLiteral("latexmk")).isEmpty())
+            QSKIP("latexmk is not installed");
+        Backend backend;
+        int found = 0;
+        for (const QVariant &value : backend.snippets()) {
+            const QVariantMap snippet = value.toMap();
+            const QString trigger = snippet.value(QStringLiteral("trigger")).toString();
+            if (trigger != QLatin1String("doc") && trigger != QLatin1String("slides"))
+                continue;
+            ++found;
+            QTemporaryDir dir;
+            QVERIFY(dir.isValid());
+            QString body = snippet.value(QStringLiteral("body")).toString();
+            body.replace(QStringLiteral("{{cursor}}"), QStringLiteral("Prova"));
+            writeFile(dir.filePath(QStringLiteral("main.tex")), body.toUtf8());
+            LatexBuild build;
+            build.setSourceFile(dir.filePath(QStringLiteral("main.tex")));
+            build.compile();
+            QTRY_VERIFY_WITH_TIMEOUT(build.state() != QLatin1String("running"), 90000);
+            QVERIFY2(build.state() == QLatin1String("succeeded"),
+                     qPrintable(trigger + QStringLiteral(": ") + QJsonDocument::fromVariant(build.issues()).toJson()));
+            QVERIFY2(build.issues().isEmpty(),
+                     qPrintable(trigger + QStringLiteral(": ") + QJsonDocument::fromVariant(build.issues()).toJson()));
+        }
+        QCOMPARE(found, 2);
+    }
+
+    void offersTemplatesForAnEmptyDocument() {
+        Backend backend;
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../src/Main.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QScopedPointer<QObject> object(component.create());
+        auto *window = qobject_cast<QQuickWindow *>(object.data());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QObject *editor = window->findChild<QObject *>(QStringLiteral("sourceEditor"));
+        QObject *panel = window->findChild<QObject *>(QStringLiteral("tipsPanel"));
+        QVERIFY(editor);
+        QVERIFY(panel);
+        QMetaObject::invokeMethod(editor, "forceActiveFocus");
+
+        QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier);
+        QTRY_VERIFY(panel->property("opened").toBool());
+        QCOMPARE(panel->property("heading").toString(), QStringLiteral("A new document"));
+        QCOMPARE(panel->property("commands").toList().size(), 2);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!panel->property("opened").toBool());
+        const QString text = editor->property("text").toString();
+        QVERIFY(text.startsWith(QStringLiteral("\\documentclass[11pt,a4paper]{article}")));
+        // The caret waits in the title.
+        const int caret = editor->property("cursorPosition").toInt();
+        QCOMPARE(text.mid(caret - 7, 8), QStringLiteral("\\title{}"));
+    }
+
     void compilesAProject() {
         if (QStandardPaths::findExecutable(QStringLiteral("latexmk")).isEmpty())
             QSKIP("latexmk is not installed");

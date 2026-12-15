@@ -1385,7 +1385,7 @@ ApplicationWindow {
                 Text {
                     anchors.left: parent.left
                     anchors.top: parent.top
-                    text: "% " + qsTr("Start writing")
+                    text: "% " + qsTr("Start writing, or press Ctrl+T for a template")
                     visible: editor.length === 0 && !editor.activeFocus
                     color: win.mutedColor
                     font.family: editor.font.family

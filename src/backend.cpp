@@ -589,7 +589,8 @@ QVariantList Backend::parseSnippets(const QByteArray &json) {
 QVariantList Backend::snippets() const {
     // {{cursor}} is where the caret lands; {{date}} and {{time}} are now.
     static const QByteArray builtIn = R"JSON([
-      {"trigger": "doc",      "label": "New document",       "body": "\\documentclass[11pt]{article}\n\\usepackage[utf8]{inputenc}\n\\usepackage[T1]{fontenc}\n\\usepackage{amsmath, amssymb}\n\\usepackage{graphicx}\n\\usepackage{hyperref}\n\n\\title{{{cursor}}}\n\\author{}\n\\date{\\today}\n\n\\begin{document}\n\\maketitle\n\n\n\\end{document}\n"},
+      {"trigger": "doc",      "label": "Minimal document",   "body": "\\documentclass[11pt,a4paper]{article}\n\\usepackage[T1]{fontenc}\n\\usepackage[italian]{babel}\n\\usepackage{amsmath, amssymb}\n\\usepackage{graphicx}\n\\usepackage{hyperref}\n\n\\title{{{cursor}}}\n\\author{}\n\\date{\\today}\n\n\\begin{document}\n\\maketitle\n\n\\end{document}\n"},
+      {"trigger": "slides",   "label": "Minimal slides",     "body": "\\documentclass{beamer}\n\\usepackage[T1]{fontenc}\n\\usepackage[italian]{babel}\n\\usepackage{amsmath, amssymb}\n\n\\title{{{cursor}}}\n\\author{}\n\\date{\\today}\n\n\\begin{document}\n\n\\begin{frame}\n  \\titlepage\n\\end{frame}\n\n\\begin{frame}{}\n\n\\end{frame}\n\n\\end{document}\n"},
       {"trigger": "sec",      "label": "Section",            "body": "\\section{{{cursor}}}\n"},
       {"trigger": "sub",      "label": "Subsection",         "body": "\\subsection{{{cursor}}}\n"},
       {"trigger": "ssub",     "label": "Subsubsection",      "body": "\\subsubsection{{{cursor}}}\n"},
@@ -1866,6 +1867,29 @@ QVariantMap Backend::latexTips(int position) const {
         cursor.setPosition(qBound(0, position, m_document->characterCount() - 1), QTextCursor::KeepAnchor);
         before = cursor.selectedText();
         before.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+    }
+    // An empty document starts from a template: the /doc and /slides
+    // snippets, as the writer may have changed them.
+    if (m_document && m_document->toPlainText().trimmed().isEmpty()) {
+        QVariantList templates;
+        const QVariantList all = snippets();
+        for (const QString trigger : {QStringLiteral("doc"), QStringLiteral("slides")}) {
+            for (const QVariant &value : all) {
+                const QVariantMap snippet = value.toMap();
+                if (snippet.value(QStringLiteral("trigger")).toString() != trigger)
+                    continue;
+                templates.append(QVariantMap{
+                    {QStringLiteral("command"), QStringLiteral("/") + trigger},
+                    {QStringLiteral("description"), trigger == QLatin1String("doc")
+                         ? tr("A minimal article that compiles as it is")
+                         : tr("Minimal slides (beamer) with a title page")},
+                    {QStringLiteral("body"), snippet.value(QStringLiteral("body"))}});
+                break;
+            }
+        }
+        return {{QStringLiteral("place"), QStringLiteral("start")},
+                {QStringLiteral("title"), tr("A new document")},
+                {QStringLiteral("tips"), templates}};
     }
     const QString place = LatexProject::placeAt(before, insideMath(position));
     QString title;

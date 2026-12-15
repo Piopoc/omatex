@@ -27,6 +27,9 @@ Omarchy's Markdown writer, and keeps its look, theme and keyboard feel.
   `\input{…}` and `\includegraphics{…}`.
 - Right click on a `.tex` file in the tree to make it the main file of its
   folder, for chapters the automatic search cannot place.
+- Starting templates: `/doc` (a minimal article) and `/slides` (minimal
+  beamer), also offered by Ctrl+T in an empty document; both compile without
+  a warning.
 - LaTeX tips (Ctrl+T) for where the caret is: in a formula, a list, a table,
   a figure, the preamble or the text; choosing one writes it at the caret,
   around the selection if there is one.
