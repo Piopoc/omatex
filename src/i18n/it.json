@@ -24,6 +24,11 @@
     "many": "%n nello stage",
     "other": "%n nello stage"
   },
+  "%n suggestions": {
+    "one": "%n suggerimento",
+    "many": "%n suggerimenti",
+    "other": "%n suggerimenti"
+  },
   "%n warnings": {
     "one": "%n avviso",
     "many": "%n avvisi",

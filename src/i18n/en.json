@@ -19,6 +19,10 @@
     "one": "%n staged",
     "other": "%n staged"
   },
+  "%n suggestions": {
+    "one": "%n suggestion",
+    "other": "%n suggestions"
+  },
   "%n warnings": {
     "one": "%n warning",
     "other": "%n warnings"

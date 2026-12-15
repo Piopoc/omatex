@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QProcessEnvironment>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSet>
@@ -52,6 +53,11 @@ LatexBuild::LatexBuild(QObject *parent)
 }
 
 LatexBuild::~LatexBuild() {
+    if (m_check) {
+        m_check->disconnect(this);
+        m_check->kill();
+        m_check->waitForFinished(1000);
+    }
     if (m_process) {
         m_process->disconnect(this);
         m_process->kill();
@@ -208,6 +214,12 @@ void LatexBuild::compile() {
         if (error == QProcess::FailedToStart)
             finish(-1, true);
     });
+    if (m_check) {
+        // Advice on the sources as they were; a new build brings its own.
+        m_check->disconnect(this);
+        m_check->kill();
+        m_check->deleteLater();
+    }
     m_startedAt = QDateTime::currentMSecsSinceEpoch();
     setState(QStringLiteral("running"));
     process->start(QStringLiteral("latexmk"), arguments(m_engine, info.fileName()));
@@ -253,6 +265,8 @@ void LatexBuild::finish(int exitCode, bool crashed) {
     if (m_again) {
         m_again = false;
         compile();
+    } else {
+        startCheck();
     }
 }
 
@@ -536,4 +550,72 @@ QVariantMap LatexBuild::inverseSearch(int page, qreal x, qreal y) const {
         {QStringLiteral("edit"), QStringLiteral("-o"),
          QStringLiteral("%1:%2:%3:%4").arg(page + 1).arg(x).arg(y).arg(pdf.toLocalFile())},
         directory), directory);
+}
+
+int LatexBuild::warningCount() const {
+    int count = 0;
+    for (const QVariant &issue : m_issues) {
+        const QString severity = issue.toMap().value(QStringLiteral("severity")).toString();
+        if (severity == QLatin1String("warning") || severity == QLatin1String("badbox"))
+            ++count;
+    }
+    return count;
+}
+
+int LatexBuild::checkCount() const {
+    return int(m_issues.size() - m_errors.size()) - warningCount();
+}
+
+QStringList LatexBuild::chktexArguments(const QString &mainFileName) {
+    // Tabs part the fields, as messages hold colons. 12 and 13 ask for
+    // more space after a full stop, which \frenchspacing (babel's Italian,
+    // French…) leaves out on purpose.
+    return {QStringLiteral("-q"), QStringLiteral("-v0"), QStringLiteral("-n12"), QStringLiteral("-n13"),
+            QStringLiteral("-f"), QStringLiteral("%f\t%l\t%c\t%n\t%m\n"), mainFileName};
+}
+
+QVariantList LatexBuild::parseChktex(const QString &output, const QString &directory) {
+    QVariantList checks;
+    const QDir dir(directory);
+    for (const QString &line : output.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        const QStringList fields = line.split(QLatin1Char('\t'));
+        if (fields.size() < 5)
+            continue;
+        bool ok = false;
+        const int number = fields.at(1).toInt(&ok);
+        if (!ok)
+            continue;
+        checks.append(QVariantMap{
+            {QStringLiteral("file"), QDir::cleanPath(dir.absoluteFilePath(fields.at(0)))},
+            {QStringLiteral("line"), number},
+            {QStringLiteral("column"), fields.at(2).toInt()},
+            {QStringLiteral("message"), fields.mid(4).join(QLatin1Char('\t')).trimmed()},
+            {QStringLiteral("severity"), QStringLiteral("check")}});
+    }
+    return checks;
+}
+
+void LatexBuild::startCheck() {
+    if (m_mainFile.isEmpty() || QStandardPaths::findExecutable(QStringLiteral("chktex")).isEmpty())
+        return;
+    const QFileInfo main(m_mainFile);
+    auto *check = new QProcess(this);
+    m_check = check;
+    check->setWorkingDirectory(main.absolutePath());
+    connect(check, &QProcess::finished, this, [this, check, directory = main.absolutePath()]() {
+        const QVariantList checks = parseChktex(QString::fromUtf8(check->readAllStandardOutput()), directory);
+        check->deleteLater();
+        m_check = nullptr;
+        if (checks.isEmpty())
+            return;
+        m_issues += checks;
+        emit stateChanged();
+    });
+    connect(check, &QProcess::errorOccurred, this, [this, check](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            check->deleteLater();
+            m_check = nullptr;
+        }
+    });
+    check->start(QStringLiteral("chktex"), chktexArguments(main.fileName()));
 }

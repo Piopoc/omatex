@@ -171,8 +171,12 @@ ApplicationWindow {
         if (!error || !error.file)
             return;
         if (error.file === currentFilePath()) {
-            if (error.line > 0)
+            if (error.line > 0) {
                 goToLine(error.line);
+                // chktex says where on the line, counted from 1.
+                if (error.column > 1)
+                    editor.cursorPosition = Math.min(editor.length, editor.cursorPosition + error.column - 1);
+            }
             return;
         }
         pendingLine = error.line;
@@ -1510,6 +1514,7 @@ ApplicationWindow {
                 item.errors = Qt.binding(function() { return backend.build.errors; });
                 item.issues = Qt.binding(function() { return backend.build.issues; });
                 item.warningCount = Qt.binding(function() { return backend.build.warningCount; });
+                item.checkCount = Qt.binding(function() { return backend.build.checkCount; });
                 item.warningColor = Qt.binding(function() { return backend.themePalette.yellow || "#e5c07b"; });
                 item.hasFile = Qt.binding(function() { return win.currentFilePath().length > 0; });
                 item.textScale = Qt.binding(function() { return win.textScale; });

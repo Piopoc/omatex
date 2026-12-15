@@ -25,6 +25,9 @@ class LatexBuild : public QObject {
     // The errors, then the warnings and bad boxes, of the last build.
     Q_PROPERTY(QVariantList issues READ issues NOTIFY stateChanged)
     Q_PROPERTY(int warningCount READ warningCount NOTIFY stateChanged)
+    // chktex's advice on the sources, listed after the warnings with
+    // severity "check".
+    Q_PROPERTY(int checkCount READ checkCount NOTIFY stateChanged)
     Q_PROPERTY(QString mainFile READ mainFile NOTIFY mainFileChanged)
     // The main files chosen from the file tree, folder to file.
     Q_PROPERTY(QVariantMap chosenMainFiles READ chosenMainFiles NOTIFY mainFileChanged)
@@ -44,7 +47,8 @@ public:
     int pdfRevision() const { return m_pdfRevision; }
     QVariantList errors() const { return m_errors; }
     QVariantList issues() const { return m_issues; }
-    int warningCount() const { return int(m_issues.size() - m_errors.size()); }
+    int warningCount() const;
+    int checkCount() const;
     QString mainFile() const { return m_mainFile; }
     QVariantMap chosenMainFiles() const;
     // Makes a file the main one for its folder and those below, for the
@@ -98,6 +102,10 @@ public:
     // And back: {file, line} for a point on a page (counted from 0).
     Q_INVOKABLE QVariantMap inverseSearch(int page, qreal x, qreal y) const;
     static QVariantMap parseSynctexView(const QString &output);
+    // chktex's lines, written with checkFormat(): {file, line, column,
+    // message, severity "check"}.
+    static QVariantList parseChktex(const QString &output, const QString &directory);
+    static QStringList chktexArguments(const QString &mainFileName);
     static QVariantMap parseSynctexEdit(const QString &output, const QString &directory);
 
 signals:
@@ -109,6 +117,7 @@ signals:
 private:
     void setState(const QString &state);
     void finish(int exitCode, bool crashed);
+    void startCheck();
 
     QString m_sourceFile;
     QString m_mainFile;
@@ -121,5 +130,6 @@ private:
     bool m_again = false;
     bool m_clean = false;
     QPointer<QProcess> m_process;
+    QPointer<QProcess> m_check;
     QTimer m_delay;
 };

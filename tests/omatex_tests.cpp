@@ -799,6 +799,41 @@ private slots:
         QCOMPARE(at(4, QStringLiteral("line")).toInt(), 28);
     }
 
+    void readsChktexAdvice() {
+        const QVariantList checks = LatexBuild::parseChktex(QStringLiteral(
+            "main.tex\t3\t24\t2\tNon-breaking space (`~') should have been used.\n"
+            "chap/inc.tex\t1\t9\t11\tYou should use \\ldots to achieve an ellipsis.\n"
+            "garbage line\n"),
+            QStringLiteral("/proj"));
+        QCOMPARE(checks.size(), 2);
+        const QVariantMap first = checks.at(0).toMap();
+        QCOMPARE(first.value(QStringLiteral("file")).toString(), QStringLiteral("/proj/main.tex"));
+        QCOMPARE(first.value(QStringLiteral("line")).toInt(), 3);
+        QCOMPARE(first.value(QStringLiteral("column")).toInt(), 24);
+        QCOMPARE(first.value(QStringLiteral("severity")).toString(), QStringLiteral("check"));
+        QCOMPARE(checks.at(1).toMap().value(QStringLiteral("file")).toString(), QStringLiteral("/proj/chap/inc.tex"));
+        QVERIFY(LatexBuild::chktexArguments(QStringLiteral("main.tex")).contains(QStringLiteral("-n12")));
+    }
+
+    void addsChktexAdviceAfterABuild() {
+        if (QStandardPaths::findExecutable(QStringLiteral("latexmk")).isEmpty()
+                || QStandardPaths::findExecutable(QStringLiteral("chktex")).isEmpty())
+            QSKIP("latexmk or chktex is not installed");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        writeFile(dir.filePath(QStringLiteral("main.tex")),
+                  "\\documentclass{article}\n\\begin{document}\nSee 1-10 and \"this\".\n\\end{document}\n");
+        LatexBuild build;
+        build.setSourceFile(dir.filePath(QStringLiteral("main.tex")));
+        build.compile();
+        QTRY_COMPARE_WITH_TIMEOUT(build.state(), QStringLiteral("succeeded"), 60000);
+        QTRY_VERIFY_WITH_TIMEOUT(build.checkCount() >= 2, 10000);
+        QCOMPARE(build.warningCount(), 0);
+        QVERIFY(build.errors().isEmpty());
+        const QVariantMap last = build.issues().last().toMap();
+        QCOMPARE(last.value(QStringLiteral("line")).toInt(), 3);
+    }
+
     void readsSynctexAnswers() {
         const QVariantMap box = LatexBuild::parseSynctexView(QStringLiteral(
             "This is SyncTeX command line utility, version 1.5\nSyncTeX result begin\nOutput:main.pdf\n"
@@ -842,6 +877,8 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(build.state() != QLatin1String("running"), 90000);
             QVERIFY2(build.state() == QLatin1String("succeeded"),
                      qPrintable(trigger + QStringLiteral(": ") + QJsonDocument::fromVariant(build.issues()).toJson()));
+            // chktex's advice comes a moment after the build.
+            QTest::qWait(2000);
             QVERIFY2(build.issues().isEmpty(),
                      qPrintable(trigger + QStringLiteral(": ") + QJsonDocument::fromVariant(build.issues()).toJson()));
         }

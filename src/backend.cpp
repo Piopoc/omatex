@@ -590,7 +590,7 @@ QVariantList Backend::snippets() const {
     // {{cursor}} is where the caret lands; {{date}} and {{time}} are now.
     static const QByteArray builtIn = R"JSON([
       {"trigger": "doc",      "label": "Minimal document",   "body": "\\documentclass[11pt,a4paper]{article}\n\\usepackage[T1]{fontenc}\n\\usepackage[italian]{babel}\n\\usepackage{amsmath, amssymb}\n\\usepackage{graphicx}\n\\usepackage{hyperref}\n\n\\title{{{cursor}}}\n\\author{}\n\\date{\\today}\n\n\\begin{document}\n\\maketitle\n\n\\end{document}\n"},
-      {"trigger": "slides",   "label": "Minimal slides",     "body": "\\documentclass{beamer}\n\\usepackage[T1]{fontenc}\n\\usepackage[italian]{babel}\n\\usepackage{amsmath, amssymb}\n\n\\title{{{cursor}}}\n\\author{}\n\\date{\\today}\n\n\\begin{document}\n\n\\begin{frame}\n  \\titlepage\n\\end{frame}\n\n\\begin{frame}{}\n\n\\end{frame}\n\n\\end{document}\n"},
+      {"trigger": "slides",   "label": "Minimal slides",     "body": "\\documentclass{beamer}\n\\usepackage[T1]{fontenc}\n\\usepackage[italian]{babel}\n\\usepackage{amsmath, amssymb}\n\n\\title{{{cursor}}}\n\\author{}\n\\date{\\today}\n\n\\begin{document}\n\n\\frame{\\titlepage}\n\n\\begin{frame}{}\n\n\\end{frame}\n\n\\end{document}\n"},
       {"trigger": "sec",      "label": "Section",            "body": "\\section{{{cursor}}}\n"},
       {"trigger": "sub",      "label": "Subsection",         "body": "\\subsection{{{cursor}}}\n"},
       {"trigger": "ssub",     "label": "Subsubsection",      "body": "\\subsubsection{{{cursor}}}\n"},
@@ -1793,7 +1793,8 @@ void Backend::updateIssueLines() {
     for (const QVariant &value : issues) {
         const QVariantMap issue = value.toMap();
         const int line = issue.value(QStringLiteral("line")).toInt();
-        if (line <= 0 || issue.value(QStringLiteral("file")).toString() != path)
+        if (line <= 0 || issue.value(QStringLiteral("file")).toString() != path
+                || issue.value(QStringLiteral("severity")) == QLatin1String("check"))
             continue;
         const bool error = issue.value(QStringLiteral("severity")) == QLatin1String("error");
         lines.insert(line, lines.value(line) || error);

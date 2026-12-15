@@ -17,6 +17,7 @@ Item {
     // Errors, then warnings and bad boxes: {file, line, message, severity}.
     property var issues: []
     property int warningCount: 0
+    property int checkCount: 0
     property color warningColor: "#e5c07b"
     // The box SyncTeX found for the caret, {page, x, y, width, height} in
     // points, shown for a moment.
@@ -59,7 +60,8 @@ Item {
     signal inverseRequested(int page, real x, real y)
 
     function issueColor(severity) {
-        return severity === "error" ? errorColor : severity === "warning" ? warningColor : mutedColor;
+        return severity === "error" ? errorColor : severity === "warning" ? warningColor
+             : severity === "check" ? accentColor : mutedColor;
     }
 
     // Where a page starts in the list, all pages before it laid end to end.
@@ -214,6 +216,8 @@ Item {
                     parts.push(qsTr("%n errors", "", pane.errors.length));
                 if (pane.warningCount > 0)
                     parts.push(qsTr("%n warnings", "", pane.warningCount));
+                if (pane.checkCount > 0)
+                    parts.push(qsTr("%n suggestions", "", pane.checkCount));
                 if (parts.length === 0)
                     return pane.buildState === "succeeded" ? qsTr("PDF up to date") : "";
                 var first = pane.issues.length > 0 ? " — " + pane.issues[0].message : "";
