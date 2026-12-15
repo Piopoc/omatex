@@ -43,6 +43,17 @@ public:
     // Where in the document the caret is, for the tips: preamble, math,
     // list, table, figure or text. textBefore is the document up to it.
     static QString placeAt(const QString &textBefore, bool inMath);
+
+    // A sectioning command (level 0 part … 6 subparagraph) or an \input
+    // of another file, in the order the text has them.
+    struct OutlineItem {
+        int level = -1;  // -1 for an input
+        QString title;   // or the input's name as written
+        int line = 0;
+    };
+    static QList<OutlineItem> outlineItems(const QString &text);
+    // "Ring $R$ and \emph{ideals}" → "Ring $R$ and ideals".
+    static QString plainTitle(const QString &title);
     // Matches first by prefix, then anywhere, case ignored; each as
     // {label, note} for the completion menu.
     static QVariantList filter(const QList<Entry> &entries, const QString &query, int limit = 60);

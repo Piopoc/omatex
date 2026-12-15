@@ -37,6 +37,7 @@ Dialog {
         { key: "Ctrl+T", desc: qsTr("LaTeX Tips") },
         { key: "Ctrl+Click", desc: qsTr("Go from the PDF to the Source") },
         { key: "Ctrl+\\", desc: qsTr("Toggle File Tree") },
+        { key: "Ctrl+Shift+O", desc: qsTr("Toggle Outline") },
         { key: "Ctrl+J", desc: qsTr("Toggle Terminal") },
         { key: "Ctrl+H", desc: qsTr("Git Commands") },
         { key: "Ctrl+Shift+W", desc: qsTr("Change Text Width") },

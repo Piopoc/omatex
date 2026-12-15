@@ -180,6 +180,11 @@ public:
     // description, body}]}, body written as a snippet with {{cursor}}.
     Q_INVOKABLE QVariantMap latexTips(int position) const;
     Q_INVOKABLE bool insideMath(int position) const;
+    // The project's sections in reading order, the main file's \input
+    // files followed: {level (from 0, the highest used), title, file, line}.
+    Q_INVOKABLE QVariantList outline() const;
+    // The line a position is on, counted from 1.
+    Q_INVOKABLE int lineAt(int position) const;
     static QVariantList tipsFor(const QString &place);
     Q_INVOKABLE QVariantMap windowGeometry() const;
     Q_INVOKABLE void saveWindowGeometry(int x, int y, int width, int height, bool maximized);

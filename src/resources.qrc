@@ -16,6 +16,7 @@
         <file alias="FileTree.qml">FileTree.qml</file>
         <file alias="GitPanel.qml">GitPanel.qml</file>
         <file alias="TipsPanel.qml">TipsPanel.qml</file>
+        <file alias="OutlinePane.qml">OutlinePane.qml</file>
         <file alias="fonts/IBMPlexMono-Regular.ttf">../fonts/IBMPlexMono-Regular.ttf</file>
         <file alias="fonts/IBMPlexMono-Italic.ttf">../fonts/IBMPlexMono-Italic.ttf</file>
         <file alias="fonts/IBMPlexMono-Bold.ttf">../fonts/IBMPlexMono-Bold.ttf</file>

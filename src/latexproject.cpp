@@ -434,3 +434,92 @@ QList<LatexProject::Entry> LatexProject::entries(const QString &kind) const {
         result.append({file, QString()});
     return result;
 }
+
+QList<LatexProject::OutlineItem> LatexProject::outlineItems(const QString &text) {
+    static const QHash<QString, int> levels{
+        {QStringLiteral("part"), 0},          {QStringLiteral("chapter"), 1},
+        {QStringLiteral("section"), 2},       {QStringLiteral("subsection"), 3},
+        {QStringLiteral("subsubsection"), 4}, {QStringLiteral("paragraph"), 5},
+        {QStringLiteral("subparagraph"), 6},  {QStringLiteral("frametitle"), 3}};
+    static const QRegularExpression command(
+        QStringLiteral("\\\\(part|chapter|section|subsection|subsubsection|paragraph|subparagraph|frametitle"
+                       "|input|include|subfile)\\*?(?:\\[[^\\]]*\\])?\\{"));
+    static const QRegularExpression verbatimBegin(QStringLiteral("\\\\begin\\{(?:verbatim|lstlisting|minted)\\*?\\}"));
+    static const QRegularExpression verbatimEnd(QStringLiteral("\\\\end\\{(?:verbatim|lstlisting|minted)\\*?\\}"));
+    QList<OutlineItem> items;
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    bool verbatim = false;
+    for (qsizetype n = 0; n < lines.size(); ++n) {
+        QString line = lines.at(n);
+        // Sections written inside verbatim are text, not structure.
+        if (verbatimBegin.match(line).hasMatch())
+            verbatim = true;
+        if (verbatim) {
+            if (verbatimEnd.match(line).hasMatch())
+                verbatim = false;
+            continue;
+        }
+        const qsizetype comment = commentStart(line);
+        if (comment >= 0)
+            line = line.left(comment);
+        auto matches = command.globalMatch(line);
+        while (matches.hasNext()) {
+            const QRegularExpressionMatch match = matches.next();
+            // The argument up to its matching brace, or the rest of the line.
+            int depth = 1;
+            qsizetype end = match.capturedEnd();
+            for (; end < line.size() && depth > 0; ++end) {
+                if (line.at(end) == QLatin1Char('\\')) {
+                    ++end;
+                    continue;
+                }
+                if (line.at(end) == QLatin1Char('{'))
+                    ++depth;
+                else if (line.at(end) == QLatin1Char('}'))
+                    --depth;
+            }
+            QString argument = line.mid(match.capturedEnd(), end - match.capturedEnd());
+            if (depth == 0)
+                argument.chop(1);
+            OutlineItem item;
+            item.line = int(n) + 1;
+            const QString name = match.captured(1);
+            if (levels.contains(name)) {
+                item.level = levels.value(name);
+                item.title = plainTitle(argument);
+            } else {
+                item.title = argument.trimmed();
+            }
+            items.append(item);
+        }
+    }
+    return items;
+}
+
+QString LatexProject::plainTitle(const QString &title) {
+    static const QRegularExpression command(QStringLiteral("\\\\(?:[A-Za-z]+\\*?)(?=\\s*\\{)"));
+    static const QRegularExpression bare(QStringLiteral("\\\\(?:label|index)\\{[^}]*\\}|\\\\(?:\\\\|newline)"));
+    QString plain = title;
+    plain.replace(bare, QString());
+    // Inside math the commands stay, as $\alpha$ says more than "alpha".
+    QString result;
+    bool math = false;
+    qsizetype start = 0;
+    for (qsizetype i = 0; i <= plain.size(); ++i) {
+        if (i == plain.size() || (plain.at(i) == QLatin1Char('$') && (i == 0 || plain.at(i - 1) != QLatin1Char('\\')))) {
+            QString part = plain.mid(start, i - start);
+            if (!math) {
+                part.replace(command, QString());
+                part.replace(QLatin1Char('{'), QString());
+                part.replace(QLatin1Char('}'), QString());
+                part.replace(QLatin1Char('~'), QLatin1Char(' '));
+            }
+            result += part;
+            if (i < plain.size())
+                result += QLatin1Char('$');
+            math = !math;
+            start = i + 1;
+        }
+    }
+    return result.simplified();
+}

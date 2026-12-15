@@ -21,6 +21,7 @@
 #include <QRegularExpression>
 #include <QScreen>
 #include <QSettings>
+#include <functional>
 #include <QStandardPaths>
 #include <QStringDecoder>
 #include <QJsonArray>
@@ -2031,4 +2032,65 @@ QVariantList Backend::tipsFor(const QString &place) {
     add(QStringLiteral("\\begin{figure} … \\end{figure}"), tr("A picture with a caption that floats"),
         QStringLiteral("\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=\\linewidth]{{{cursor}}}\n  \\caption{}\n  \\label{fig:}\n\\end{figure}"));
     return list;
+}
+
+QVariantList Backend::outline() const {
+    const QString current = m_fileUrl.isLocalFile() ? QDir::cleanPath(m_fileUrl.toLocalFile()) : QString();
+    const QString main = m_build.mainFile().isEmpty() ? current : m_build.mainFile();
+    struct Heading {
+        int level;
+        QString title;
+        QString file;
+        int line;
+    };
+    QList<Heading> headings;
+    QSet<QString> visited;
+    const QDir root = QFileInfo(main).absoluteDir();
+    // The file in the editor as it is now; the others as saved.
+    const auto textOf = [&](const QString &path) {
+        if ((path == current || path.isEmpty()) && m_document)
+            return m_document->toPlainText();
+        QFile file(path);
+        if (file.open(QIODevice::ReadOnly) && file.size() < (4 << 20))
+            return QString::fromUtf8(file.readAll());
+        return QString();
+    };
+    std::function<void(const QString &, int)> walk = [&](const QString &path, int depth) {
+        if (depth > 8 || visited.contains(path))
+            return;
+        visited.insert(path);
+        const QList<LatexProject::OutlineItem> items = LatexProject::outlineItems(textOf(path));
+        for (const LatexProject::OutlineItem &item : items) {
+            if (item.level >= 0) {
+                headings.append({item.level, item.title, path, item.line});
+                continue;
+            }
+            // TeX finds \input files from the main file's folder.
+            QString included = QDir::cleanPath(root.absoluteFilePath(item.title));
+            if (!QFileInfo(included).isFile() && QFileInfo(included + QStringLiteral(".tex")).isFile())
+                included += QStringLiteral(".tex");
+            if (QFileInfo(included).isFile())
+                walk(included, depth + 1);
+        }
+    };
+    walk(main, 0);
+
+    int top = 6;
+    for (const Heading &heading : std::as_const(headings))
+        top = qMin(top, heading.level);
+    QVariantList list;
+    for (const Heading &heading : std::as_const(headings)) {
+        list.append(QVariantMap{{QStringLiteral("level"), heading.level - top},
+                                {QStringLiteral("title"), heading.title},
+                                {QStringLiteral("file"), heading.file},
+                                {QStringLiteral("line"), heading.line}});
+    }
+    return list;
+}
+
+int Backend::lineAt(int position) const {
+    if (!m_document)
+        return 1;
+    const QTextBlock block = m_document->findBlock(qBound(0, position, m_document->characterCount() - 1));
+    return block.isValid() ? block.blockNumber() + 1 : 1;
 }

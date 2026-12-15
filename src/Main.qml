@@ -42,10 +42,15 @@ ApplicationWindow {
         : Math.max(0, editorAreaWidth - 48 - Math.round(writerFontMetrics.averageCharacterWidth * 4))
     // The file tree down the left and the terminal along the bottom.
     property bool treeOpen: false
+    // The sections down the left, under the tree when both are open.
+    property bool outlineOpen: false
+    readonly property bool sideOpen: treeOpen || outlineOpen
+    property var outlineHeadings: []
+    property int caretLine: 1
     property bool terminalOpen: false
     readonly property int treeWidth: Math.min(scaledSize(260), Math.round(width * 0.4))
     property int terminalHeight: Math.round(height * 0.35)
-    readonly property int contentAreaWidth: width - (treeOpen ? treeWidth : 0)
+    readonly property int contentAreaWidth: width - (sideOpen ? treeWidth : 0)
     readonly property int contentBottomInset: footerHeight + (terminalOpen ? terminalHeight : 0)
     // While the terminal has the keyboard, the shell gets the Ctrl keys
     // (Ctrl+R searches history, Ctrl+K cuts a line), all but Ctrl+J.
@@ -231,6 +236,34 @@ ApplicationWindow {
         } else {
             focusContent();
         }
+    }
+
+    function refreshOutline() {
+        outlineTimer.stop();
+        if (outlineOpen)
+            outlineHeadings = backend.outline();
+    }
+
+    function toggleOutline() {
+        outlineOpen = !outlineOpen;
+        if (outlineOpen) {
+            caretLine = backend.lineAt(editor.cursorPosition);
+            refreshOutline();
+        } else {
+            focusContent();
+        }
+    }
+
+    // Sections follow the typing a moment later.
+    Timer {
+        id: outlineTimer
+        interval: 400
+        onTriggered: win.refreshOutline()
+    }
+
+    Connections {
+        target: backend.build
+        function onMainFileChanged() { win.refreshOutline(); }
     }
 
     function treeHasFocus() {
@@ -586,6 +619,12 @@ ApplicationWindow {
     }
 
     Shortcut {
+        sequence: "Ctrl+Shift+O"
+        enabled: win.appShortcuts
+        onActivated: win.toggleOutline()
+    }
+
+    Shortcut {
         sequence: "Ctrl+T"
         enabled: win.appShortcuts
         onActivated: win.openTips()
@@ -734,6 +773,7 @@ ApplicationWindow {
         // Inserting the file leaves the caret at its end; start at the top.
         function onFileOpened() {
             win.closeSlash();
+            win.refreshOutline();
             editor.cursorPosition = 0;
             editorFlick.scrollTo(0);
             if (win.pendingLine > 0) {
@@ -858,7 +898,7 @@ ApplicationWindow {
             id: editorFlick
             objectName: "editorScroll"
             anchors.fill: parent
-            anchors.leftMargin: 24 + (win.treeOpen ? win.treeWidth : 0)
+            anchors.leftMargin: 24 + (win.sideOpen ? win.treeWidth : 0)
             anchors.rightMargin: 24 + win.pdfWidth
             // Inset the scrolling area by the footer strip at both ends, so
             // scrolled text never runs under the footer buttons, status, or
@@ -1116,6 +1156,8 @@ ApplicationWindow {
                 onCursorRectangleChanged: editorFlick.ensureCursorVisible()
                 onCursorPositionChanged: {
                     backend.setCaretPosition(cursorPosition);
+                    if (win.outlineOpen)
+                        win.caretLine = backend.lineAt(cursorPosition);
                     win.updateSlash();
                     win.updateCompletion(false);
                 }
@@ -1379,6 +1421,8 @@ ApplicationWindow {
                     win.updateSlash();
                     // Once the caret has followed the edit.
                     Qt.callLater(win.updateCompletion, true);
+                    if (win.outlineOpen)
+                        outlineTimer.restart();
                     if (win.searchUpdating)
                         return;
                     var contentChanged = backend.editorTextChanged();
@@ -1546,7 +1590,7 @@ ApplicationWindow {
                 width: 7
                 cursorShape: Qt.SizeHorCursor
                 onPositionChanged: function(mouse) {
-                    var x = mapToItem(null, mouse.x, 0).x - (win.treeOpen ? win.treeWidth : 0);
+                    var x = mapToItem(null, mouse.x, 0).x - (win.sideOpen ? win.treeWidth : 0);
                     win.pdfShare = Math.max(0.2, Math.min(0.8, 1 - x / win.contentAreaWidth));
                 }
             }
@@ -1557,8 +1601,8 @@ ApplicationWindow {
             objectName: "treeLoader"
             anchors.left: parent.left
             anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: win.footerHeight
+            anchors.bottom: win.outlineOpen ? outlineLoader.top : parent.bottom
+            anchors.bottomMargin: win.outlineOpen ? 0 : win.footerHeight
             width: win.treeWidth
             active: false
             visible: win.treeOpen
@@ -1595,12 +1639,41 @@ ApplicationWindow {
         }
 
         Loader {
+            id: outlineLoader
+            objectName: "outlineLoader"
+            anchors.left: parent.left
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: win.footerHeight
+            width: win.treeWidth
+            height: win.treeOpen ? Math.round((parent.height - win.footerHeight) * 0.45)
+                                 : parent.height - win.footerHeight
+            active: win.outlineOpen
+            visible: win.outlineOpen
+            source: "OutlinePane.qml"
+            onLoaded: {
+                item.headings = Qt.binding(function() { return win.outlineHeadings; });
+                item.currentFile = Qt.binding(function() { return win.currentFilePath(); });
+                item.currentLine = Qt.binding(function() { return win.caretLine; });
+                item.divided = Qt.binding(function() { return win.treeOpen; });
+                item.textScale = Qt.binding(function() { return win.textScale; });
+                item.fontFamily = Qt.binding(function() { return backend.editorFont; });
+                item.panelColor = Qt.binding(function() { return win.panelColor; });
+                item.textColor = Qt.binding(function() { return win.textColor; });
+                item.mutedColor = Qt.binding(function() { return win.mutedColor; });
+                item.accentColor = Qt.binding(function() { return backend.themeAccent; });
+                item.borderColor = Qt.binding(function() { return Qt.alpha(win.textColor, 0.08); });
+                item.headingActivated.connect(win.showError);
+                item.leaveRequested.connect(win.focusContent);
+            }
+        }
+
+        Loader {
             id: terminalLoader
             objectName: "terminalLoader"
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            anchors.leftMargin: win.treeOpen ? win.treeWidth : 0
+            anchors.leftMargin: win.sideOpen ? win.treeWidth : 0
             anchors.rightMargin: win.pdfWidth
             anchors.bottomMargin: win.footerHeight
             height: win.terminalHeight

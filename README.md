@@ -20,6 +20,12 @@ Omarchy's Markdown writer, and keeps its look, theme and keyboard feel.
 - Errors, warnings and bad boxes are listed above the PDF, each with its
   file and line; clicking one goes there, in whichever file of the project it
   is, and the lines they point at are tinted in the editor.
+- After each build `chktex` reads the sources and its advice (dashes, quotes,
+  ellipses, a tie before `\ref`) is listed as suggestions, with a blue dot.
+- The ⋯ menu above the PDF recompiles from scratch, clearing the auxiliary
+  files, and picks the engine: pdfLaTeX, XeLaTeX, LuaLaTeX, or automatic
+  (a `% !TEX program` line, or XeLaTeX when the preamble loads `fontspec`,
+  `unicode-math` or `polyglossia`), remembered per main file.
 - SyncTeX both ways: Ctrl+. marks in the PDF what the caret's line made, and
   Ctrl+click (or a double click) on the PDF opens the line that made it.
 - Completion while typing inside `\ref{…}` (and `\eqref`, `\cref`…), `\cite{…}`
@@ -35,6 +41,9 @@ Omarchy's Markdown writer, and keeps its look, theme and keyboard feel.
   around the selection if there is one.
 - `/` snippets for environments, figures, tables and math; Enter continues
   `\item` lists and closes a `\begin{…}` with its `\end{…}`.
+- Outline (Ctrl+Shift+O): the project's chapters and sections in reading
+  order, through its `\input` files, under the tree when both are open; the
+  one the caret is in stands out, and a click goes there.
 - File tree (Ctrl+\\), integrated terminal (Ctrl+J) and git commands (Ctrl+H).
 
 ## Shortcuts
@@ -45,6 +54,7 @@ Omarchy's Markdown writer, and keeps its look, theme and keyboard feel.
 | Ctrl+Enter | Compile now |
 | Ctrl+. | Show the caret in the PDF |
 | Ctrl+T | LaTeX tips |
+| Ctrl+Shift+O | Outline |
 | Ctrl+click on the PDF | Go to the source |
 | Ctrl+B / Ctrl+I | `\textbf{…}` / `\emph{…}` |
 | Ctrl+K | `\href{…}{…}` |

@@ -3149,6 +3149,77 @@ private slots:
         QCOMPARE(editor->property("cursorPosition").toInt(), 16);
     }
 
+    void readsTheSections() {
+        const QList<LatexProject::OutlineItem> items = LatexProject::outlineItems(QStringLiteral(
+            "\\chapter{Rings}\n"
+            "% \\section{Gone}\n"
+            "\\section*[Short]{Ideals of $\\mathbb{Z}$ and \\emph{quotients}}\\label{sec:i}\n"
+            "\\input{chap/two}\n"
+            "\\begin{verbatim}\n\\section{Code}\n\\end{verbatim}\n"
+            "\\subsection{Open {brace}"));
+        QCOMPARE(items.size(), 4);
+        QCOMPARE(items.at(0).level, 1);
+        QCOMPARE(items.at(0).title, QStringLiteral("Rings"));
+        QCOMPARE(items.at(1).level, 2);
+        QCOMPARE(items.at(1).line, 3);
+        QCOMPARE(items.at(1).title, QStringLiteral("Ideals of $\\mathbb{Z}$ and quotients"));
+        QCOMPARE(items.at(2).level, -1);
+        QCOMPARE(items.at(2).title, QStringLiteral("chap/two"));
+        QCOMPARE(items.at(3).line, 8);
+        QCOMPARE(items.at(3).title, QStringLiteral("Open brace"));
+    }
+
+    void outlinesTheWholeProject() {
+        // A failed run leaves its edits for recovery; start without them.
+        const QDir state(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
+        for (const QString &name : state.entryList({QStringLiteral("recovery-*.json")}, QDir::Files))
+            QFile::remove(state.filePath(name));
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir(dir.path()).mkpath(QStringLiteral("chap"));
+        writeFile(dir.filePath(QStringLiteral("main.tex")),
+                  "\\documentclass{book}\n\\begin{document}\n\\chapter{One}\n\\input{chap/a}\n\\chapter{Three}\n\\end{document}\n");
+        writeFile(dir.filePath(QStringLiteral("chap/a.tex")), "\\section{Two}\n\\input{chap/a}\n");
+        Backend backend;
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../src/Main.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QScopedPointer<QObject> object(component.create());
+        auto *window = qobject_cast<QQuickWindow *>(object.data());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QMetaObject::invokeMethod(window, "requestOpen",
+                                  Q_ARG(QVariant, QUrl::fromLocalFile(dir.filePath(QStringLiteral("chap/a.tex")))));
+        QTRY_COMPARE(backend.fileUrl(), QUrl::fromLocalFile(dir.filePath(QStringLiteral("chap/a.tex"))));
+
+        // In reading order through the \input, which includes itself once.
+        const QVariantList outline = backend.outline();
+        QCOMPARE(outline.size(), 3);
+        QCOMPARE(outline.at(0).toMap().value(QStringLiteral("title")).toString(), QStringLiteral("One"));
+        QCOMPARE(outline.at(0).toMap().value(QStringLiteral("level")).toInt(), 0);
+        QCOMPARE(outline.at(1).toMap().value(QStringLiteral("title")).toString(), QStringLiteral("Two"));
+        QCOMPARE(outline.at(1).toMap().value(QStringLiteral("level")).toInt(), 1);
+        QCOMPARE(outline.at(2).toMap().value(QStringLiteral("line")).toInt(), 5);
+
+        QTest::keyClick(window, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QObject *pane = window->findChild<QObject *>(QStringLiteral("outlinePane"));
+        QTRY_VERIFY(pane);
+        QTRY_COMPARE(pane->property("headings").toList().size(), 3);
+        // The caret is in chap/a.tex, under "Two".
+        QCOMPARE(pane->property("currentIndex").toInt(), 1);
+        // Typing a section shows it a moment later.
+        QObject *editor = window->findChild<QObject *>(QStringLiteral("sourceEditor"));
+        editor->setProperty("text", QStringLiteral("\\section{Two}\n\\section{Two and a half}\n"));
+        QTRY_COMPARE(pane->property("headings").toList().size(), 4);
+        // Clicking "Three" opens the main file at its line.
+        backend.save();
+        QTRY_VERIFY(!backend.modified());
+        QMetaObject::invokeMethod(window, "showError", Q_ARG(QVariant, pane->property("headings").toList().at(3)));
+        QTRY_COMPARE(backend.fileUrl(), QUrl::fromLocalFile(dir.filePath(QStringLiteral("main.tex"))));
+    }
+
     void showsAnExistingPdfAtOnce() {
         // A PDF already beside the document shows as soon as it opens, not
         // only once a build writes it again.
