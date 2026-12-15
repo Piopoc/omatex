@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+
+# Builds this checkout and installs it over the packaged Omatex without
+# touching it: /usr/local/bin comes before /usr/bin on the PATH, so the
+# launcher, Super+Shift+W and `omatex` in a terminal all find this one,
+# and pacman never writes there. `bin/install-local --remove` goes back to
+# the packaged app.
+root="$(cd "$(dirname "$0")/.." && pwd)"
+target=/usr/local/bin/omatex
+
+if [[ ${1:-} == --remove ]]; then
+  sudo rm -f "$target"
+  echo "Removed $target; the packaged Omatex is back."
+  exit 0
+fi
+
+"$root/bin/build"
+sudo install -Dm755 "$root/build/omatex" "$target"
+echo "Installed $(git -C "$root" rev-parse --short HEAD) to $target"

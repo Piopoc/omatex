@@ -1,0 +1,25 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="ShortcutsDialog.qml">ShortcutsDialog.qml</file>
+        <file alias="SearchIconButton.qml">SearchIconButton.qml</file>
+        <file alias="FooterIconButton.qml">FooterIconButton.qml</file>
+        <file alias="SquareDialogButton.qml">SquareDialogButton.qml</file>
+        <file alias="UnsavedChangesDialog.qml">UnsavedChangesDialog.qml</file>
+        <file alias="ExternalChangeDialog.qml">ExternalChangeDialog.qml</file>
+        <file alias="FontPicker.qml">FontPicker.qml</file>
+        <file alias="EditorMutations.js">EditorMutations.js</file>
+        <file alias="SlashCommands.js">SlashCommands.js</file>
+        <file alias="SlashMenu.qml">SlashMenu.qml</file>
+        <file alias="PreviewPane.qml">PreviewPane.qml</file>
+        <file alias="TerminalPane.qml">TerminalPane.qml</file>
+        <file alias="FileTree.qml">FileTree.qml</file>
+        <file alias="GitPanel.qml">GitPanel.qml</file>
+        <file alias="fonts/IBMPlexMono-Regular.ttf">../fonts/IBMPlexMono-Regular.ttf</file>
+        <file alias="fonts/IBMPlexMono-Italic.ttf">../fonts/IBMPlexMono-Italic.ttf</file>
+        <file alias="fonts/IBMPlexMono-Bold.ttf">../fonts/IBMPlexMono-Bold.ttf</file>
+        <file alias="fonts/IBMPlexMono-BoldItalic.ttf">../fonts/IBMPlexMono-BoldItalic.ttf</file>
+        <file>i18n/en.json</file>
+        <file>i18n/it.json</file>
+    </qresource>
+</RCC>
