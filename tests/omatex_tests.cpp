@@ -3149,6 +3149,66 @@ private slots:
         QCOMPARE(editor->property("cursorPosition").toInt(), 16);
     }
 
+    void insertsSymbolsFromThePalette() {
+        Backend backend;
+        const auto forgetDraft = qScopeGuard([&backend] { backend.discardRecovery(); });
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../src/Main.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QScopedPointer<QObject> object(component.create());
+        auto *window = qobject_cast<QQuickWindow *>(object.data());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QObject *editor = window->findChild<QObject *>(QStringLiteral("sourceEditor"));
+        QVERIFY(editor);
+        QObject *palette = window->findChild<QObject *>(QStringLiteral("symbolPalette"));
+        QVERIFY(palette);
+
+        const auto pick = [&](const QString &query) {
+            QTest::keyClick(window, Qt::Key_M, Qt::ControlModifier);
+            QTRY_VERIFY(palette->property("opened").toBool());
+            for (const QChar c : query)
+                QTest::keyClick(window, c.toLatin1());
+            QTRY_VERIFY(!palette->property("symbols").toList().isEmpty());
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_VERIFY(!palette->property("visible").toBool());
+        };
+
+        // In the text a symbol comes inside $…$, the caret after it.
+        editor->setProperty("text", QStringLiteral("Sia  un numero."));
+        editor->setProperty("cursorPosition", 4);
+        pick(QStringLiteral("varepsilon"));
+        QTRY_COMPARE(editor->property("text").toString(), QStringLiteral("Sia $\\varepsilon$ un numero."));
+        QCOMPARE(editor->property("cursorPosition").toInt(), 17);
+
+        // In a formula it comes bare, a space before a letter after it.
+        editor->setProperty("text", QStringLiteral("$x y$"));
+        editor->setProperty("cursorPosition", 3);
+        pick(QStringLiteral("leq"));
+        QTRY_COMPARE(editor->property("text").toString(), QStringLiteral("$x \\leq y$"));
+
+        // A command with an argument leaves the caret inside it.
+        editor->setProperty("text", QStringLiteral("$$"));
+        editor->setProperty("cursorPosition", 1);
+        pick(QStringLiteral("frac"));
+        QTRY_COMPARE(editor->property("text").toString(), QStringLiteral("$\\frac{}{}$"));
+        QCOMPARE(editor->property("cursorPosition").toInt(), 7);
+
+        // Words in either language find a symbol; Tab moves between categories.
+        QTest::keyClick(window, Qt::Key_M, Qt::ControlModifier);
+        QTRY_VERIFY(palette->property("opened").toBool());
+        for (const char c : QByteArray("reali"))
+            QTest::keyClick(window, c);
+        QTRY_COMPARE(palette->property("symbols").toList().size(), 1);
+        QCOMPARE(palette->property("current").toMap().value(QStringLiteral("package")).toString(),
+                 QStringLiteral("amssymb"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!palette->property("visible").toBool());
+        QCOMPARE(editor->property("text").toString(), QStringLiteral("$\\frac{}{}$"));
+    }
+
     void readsTheSections() {
         const QList<LatexProject::OutlineItem> items = LatexProject::outlineItems(QStringLiteral(
             "\\chapter{Rings}\n"
@@ -3170,10 +3230,6 @@ private slots:
     }
 
     void outlinesTheWholeProject() {
-        // A failed run leaves its edits for recovery; start without them.
-        const QDir state(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
-        for (const QString &name : state.entryList({QStringLiteral("recovery-*.json")}, QDir::Files))
-            QFile::remove(state.filePath(name));
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         QDir(dir.path()).mkpath(QStringLiteral("chap"));
@@ -3181,6 +3237,7 @@ private slots:
                   "\\documentclass{book}\n\\begin{document}\n\\chapter{One}\n\\input{chap/a}\n\\chapter{Three}\n\\end{document}\n");
         writeFile(dir.filePath(QStringLiteral("chap/a.tex")), "\\section{Two}\n\\input{chap/a}\n");
         Backend backend;
+        const auto forgetDraft = qScopeGuard([&backend] { backend.discardRecovery(); });
         QQmlEngine engine;
         engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
         QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../src/Main.qml")));

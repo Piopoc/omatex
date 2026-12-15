@@ -41,6 +41,10 @@ Omarchy's Markdown writer, and keeps its look, theme and keyboard feel.
   around the selection if there is one.
 - `/` snippets for environments, figures, tables and math; Enter continues
   `\item` lists and closes a `\begin{…}` with its `\end{…}`.
+- Symbol palette (Ctrl+M): Greek letters, relations, operators, arrows,
+  logic and sets, accents and delimiters, searchable by name in English or
+  Italian ("alpha", "freccia", "reali"); a symbol goes in as its command,
+  inside `$…$` when the caret is in the text, and says which package it needs.
 - Outline (Ctrl+Shift+O): the project's chapters and sections in reading
   order, through its `\input` files, under the tree when both are open; the
   one the caret is in stands out, and a click goes there.
@@ -55,6 +59,7 @@ Omarchy's Markdown writer, and keeps its look, theme and keyboard feel.
 | Ctrl+. | Show the caret in the PDF |
 | Ctrl+T | LaTeX tips |
 | Ctrl+Shift+O | Outline |
+| Ctrl+M | Symbol palette |
 | Ctrl+click on the PDF | Go to the source |
 | Ctrl+B / Ctrl+I | `\textbf{…}` / `\emph{…}` |
 | Ctrl+K | `\href{…}{…}` |

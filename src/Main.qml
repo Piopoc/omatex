@@ -321,6 +321,20 @@ ApplicationWindow {
         EditorMutations.replaceRange(editor, start, end, expanded.text, expanded.caret, expanded.caret);
     }
 
+    // A symbol goes in as its command, inside $…$ in the text. In a formula
+    // a space keeps "\alpha" from running into a letter after it.
+    function insertSymbol(symbol) {
+        var start = editor.selectionStart;
+        var body = symbol.body;
+        if (!backend.insideMath(start)) {
+            body = "$" + body + "$";
+        } else if (body.indexOf("{{cursor}}") < 0 && /[A-Za-z]$/.test(body)
+                   && /^[A-Za-z]/.test(editor.getText(editor.selectionEnd, editor.selectionEnd + 1))) {
+            body += " ";
+        }
+        insertTip(body);
+    }
+
     function openGitPanel() {
         backend.refreshGit();
         gitPanel.commands = backend.gitCommands();
@@ -622,6 +636,12 @@ ApplicationWindow {
         sequence: "Ctrl+Shift+O"
         enabled: win.appShortcuts
         onActivated: win.toggleOutline()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+M"
+        enabled: win.appShortcuts
+        onActivated: symbolPalette.open()
     }
 
     Shortcut {
@@ -1728,6 +1748,21 @@ ApplicationWindow {
             containerWidth: win.width
             containerHeight: win.height
             onChosen: function(body) { win.insertTip(body); }
+            onClosed: win.focusContent()
+        }
+
+        SymbolPalette {
+            id: symbolPalette
+            textScale: win.textScale
+            fontFamily: backend.editorFont
+            panelColor: win.panelColor
+            textColor: win.textColor
+            mutedColor: win.mutedColor
+            highlightColor: backend.themeAccent
+            highlightTextColor: backend.themeAccentForeground
+            containerWidth: win.width
+            containerHeight: win.height
+            onChosen: function(symbol) { win.insertSymbol(symbol); }
             onClosed: win.focusContent()
         }
 
