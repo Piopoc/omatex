@@ -1,4 +1,5 @@
 {
+  "%1; load the graphicx package in the preamble": "%1; load the graphicx package in the preamble",
   "%n changed": {
     "one": "%n changed",
     "other": "%n changed"
@@ -53,6 +54,11 @@
   "A tie keeps the word and its number on one line": "A tie keeps the word and its number on one line",
   "Accents and Delimiters": "Accents and Delimiters",
   "Accents over a letter": "Accents over a letter",
+  "Added %1": "Added %1",
+  "Added %n images": {
+    "one": "Added %n image",
+    "other": "Added %n images"
+  },
   "All": "All",
   "All files": "All files",
   "An en dash for ranges, an em dash for a break": "An en dash for ranges, an em dash for a break",
@@ -90,6 +96,7 @@
   "Could not open %1.": "Could not open %1.",
   "Could not open a new window.": "Could not open a new window.",
   "Could not save %1.": "Could not save %1.",
+  "Could not save the image in %1": "Could not save the image in %1",
   "Could not write %1.": "Could not write %1.",
   "Decrease Text Size": "Decrease Text Size",
   "Default": "Default",
@@ -127,6 +134,7 @@
   "Keep Mine": "Keep Mine",
   "Kept your version": "Kept your version",
   "Keyboard shortcuts": "Keyboard shortcuts",
+  "LaTeX cannot use these files as images": "LaTeX cannot use these files as images",
   "LaTeX files": "LaTeX files",
   "LaTeX Tips": "LaTeX Tips",
   "LaTeX tips for where the caret is": "LaTeX tips for where the caret is",
@@ -179,6 +187,7 @@
   "Save As": "Save As",
   "Save changes to %1 first?": "Save changes to %1 first?",
   "Save File": "Save File",
+  "Save the document first, to know where its images go": "Save the document first, to know where its images go",
   "Save the document to build its PDF": "Save the document to build its PDF",
   "Save the document to open a terminal in its folder": "Save the document to open a terminal in its folder",
   "Save the document to see its folder": "Save the document to see its folder",

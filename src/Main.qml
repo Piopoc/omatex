@@ -335,6 +335,20 @@ ApplicationWindow {
         insertTip(body);
     }
 
+    // Writes what backend.pasteImage or importImages made; false when
+    // there was no image, so the caller goes on.
+    function insertImages(result) {
+        if (result.error) {
+            backend.setStatus(result.error);
+            return true;
+        }
+        if (!result.body)
+            return false;
+        insertTip(result.body);
+        backend.setStatus(result.status);
+        return true;
+    }
+
     function openGitPanel() {
         backend.refreshGit();
         gitPanel.commands = backend.gitCommands();
@@ -914,6 +928,24 @@ ApplicationWindow {
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
 
+        // Images dropped on the text go in as figures where they land.
+        DropArea {
+            id: imageDrop
+            objectName: "imageDrop"
+            anchors.fill: editorFlick
+            keys: ["text/uri-list"]
+            onEntered: function(drag) { drag.accepted = drag.hasUrls; }
+            onDropped: function(drop) {
+                if (!drop.hasUrls)
+                    return;
+                var point = mapToItem(editor, drop.x, drop.y);
+                editor.forceActiveFocus();
+                editor.cursorPosition = editor.positionAt(point.x, point.y);
+                if (win.insertImages(backend.importImages(drop.urls, editor.cursorPosition)))
+                    drop.acceptProposedAction();
+            }
+        }
+
         Flickable {
             id: editorFlick
             objectName: "editorScroll"
@@ -1316,6 +1348,9 @@ ApplicationWindow {
                 }
 
                 function pasteClipboardAsPlainText() {
+                    // An image, or image files, become a figure.
+                    if (win.insertImages(backend.pasteImage(selectionStart)))
+                        return;
                     var pastedText = backend.clipboardText();
                     if (pastedText.length > 0)
                         replaceSelectionWith(pastedText);

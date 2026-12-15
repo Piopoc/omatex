@@ -185,6 +185,15 @@ public:
     Q_INVOKABLE QVariantList outline() const;
     // The line a position is on, counted from 1.
     Q_INVOKABLE int lineAt(int position) const;
+    // Images for the document, put in a figures folder next to the main
+    // file: {body (a figure to write at position, its caption at
+    // {{cursor}}), paths, status} or {error}. pasteImage gives {} when the
+    // clipboard holds text, which pastes as ever.
+    Q_INVOKABLE QVariantMap pasteImage(int position);
+    Q_INVOKABLE QVariantMap importImages(const QVariantList &urls, int position);
+    // What to write for images at paths relative to the main file: whole
+    // figures, or just the pictures when already inside one.
+    static QString figureBody(const QStringList &paths, bool inFigure, bool lineBefore, bool lineAfter);
     static QVariantList tipsFor(const QString &place);
     Q_INVOKABLE QVariantMap windowGeometry() const;
     Q_INVOKABLE void saveWindowGeometry(int x, int y, int width, int height, bool maximized);

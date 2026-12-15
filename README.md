@@ -41,6 +41,10 @@ Omarchy's Markdown writer, and keeps its look, theme and keyboard feel.
   around the selection if there is one.
 - `/` snippets for environments, figures, tables and math; Enter continues
   `\item` lists and closes a `\begin{…}` with its `\end{…}`.
+- Paste an image (Ctrl+V), or drop image files on the text: they go to a
+  `figures` folder next to the main file (GIF, WebP and the like as PNG) and
+  a `figure` with its `\includegraphics`, caption and label is written where
+  the caret is, or just the picture inside a figure already there.
 - Symbol palette (Ctrl+M): Greek letters, relations, operators, arrows,
   logic and sets, accents and delimiters, searchable by name in English or
   Italian ("alpha", "freccia", "reali"); a symbol goes in as its command,

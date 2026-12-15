@@ -24,6 +24,9 @@
 #include <functional>
 #include <QStandardPaths>
 #include <QStringDecoder>
+#include <QImageReader>
+#include <QDateTime>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -607,8 +610,8 @@ QVariantList Backend::snippets() const {
       {"trigger": "cases",    "label": "Cases",              "body": "\\begin{cases}\n  {{cursor}} & \\text{if } \\\\\n  & \\text{otherwise}\n\\end{cases}"},
       {"trigger": "item",     "label": "Bulleted list",      "body": "\\begin{itemize}\n  \\item {{cursor}}\n\\end{itemize}"},
       {"trigger": "enum",     "label": "Numbered list",      "body": "\\begin{enumerate}\n  \\item {{cursor}}\n\\end{enumerate}"},
-      {"trigger": "fig",      "label": "Figure",             "body": "\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{{{cursor}}}\n  \\caption{}\n  \\label{fig:}\n\\end{figure}"},
-      {"trigger": "table",    "label": "Table",              "body": "\\begin{table}[htbp]\n  \\centering\n  \\begin{tabular}{lll}\n    \\hline\n    {{cursor}} &  &  \\\\\n    \\hline\n     &  &  \\\\\n    \\hline\n  \\end{tabular}\n  \\caption{}\n  \\label{tab:}\n\\end{table}"},
+      {"trigger": "fig",      "label": "Figure",             "body": "\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{{{cursor}}}\n  \\caption{}\\label{fig:}\n\\end{figure}"},
+      {"trigger": "table",    "label": "Table",              "body": "\\begin{table}[htbp]\n  \\centering\n  \\begin{tabular}{lll}\n    \\hline\n    {{cursor}} &  &  \\\\\n    \\hline\n     &  &  \\\\\n    \\hline\n  \\end{tabular}\n  \\caption{}\\label{tab:}\n\\end{table}"},
       {"trigger": "code",     "label": "Code listing",       "body": "\\begin{verbatim}\n{{cursor}}\n\\end{verbatim}"},
       {"trigger": "begin",    "label": "Environment",        "body": "\\begin{{{cursor}}}\n\n\\end{}"},
       {"trigger": "bf",       "label": "Bold",               "body": "\\textbf{{{cursor}}}"},
@@ -2030,7 +2033,7 @@ QVariantList Backend::tipsFor(const QString &place) {
     add(QStringLiteral("\\section{…}"), tr("A new section; subsection one level down"),
         QStringLiteral("\\section{{{cursor}}}"));
     add(QStringLiteral("\\begin{figure} … \\end{figure}"), tr("A picture with a caption that floats"),
-        QStringLiteral("\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=\\linewidth]{{{cursor}}}\n  \\caption{}\n  \\label{fig:}\n\\end{figure}"));
+        QStringLiteral("\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=\\linewidth]{{{cursor}}}\n  \\caption{}\\label{fig:}\n\\end{figure}"));
     return list;
 }
 
@@ -2093,4 +2096,163 @@ int Backend::lineAt(int position) const {
         return 1;
     const QTextBlock block = m_document->findBlock(qBound(0, position, m_document->characterCount() - 1));
     return block.isValid() ? block.blockNumber() + 1 : 1;
+}
+
+namespace {
+// What pdfLaTeX, XeLaTeX and LuaLaTeX all read as they are.
+bool usableAsIs(const QString &suffix) {
+    static const QStringList suffixes{QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"),
+                                      QStringLiteral("pdf")};
+    return suffixes.contains(suffix.toLower());
+}
+
+// "Screenshot 2026.png" → figures/screenshot-2026.png, then -2, -3 if taken.
+QString freeImagePath(const QDir &folder, const QString &name, const QString &suffix) {
+    QString base = name.toLower();
+    static const QRegularExpression unsafe(QStringLiteral("[^a-z0-9]+"));
+    base.replace(unsafe, QStringLiteral("-"));
+    while (base.startsWith(QLatin1Char('-')))
+        base.remove(0, 1);
+    while (base.endsWith(QLatin1Char('-')))
+        base.chop(1);
+    if (base.isEmpty())
+        base = QStringLiteral("image");
+    QString path = folder.filePath(base + QLatin1Char('.') + suffix);
+    for (int n = 2; QFileInfo::exists(path); ++n)
+        path = folder.filePath(base + QLatin1Char('-') + QString::number(n) + QLatin1Char('.') + suffix);
+    return path;
+}
+} // namespace
+
+QString Backend::figureBody(const QStringList &paths, bool inFigure, bool lineBefore, bool lineAfter) {
+    QStringList parts;
+    bool caret = false;
+    for (const QString &path : paths) {
+        const QString graphic = QStringLiteral("\\includegraphics[width=0.8\\linewidth]{%1}").arg(path);
+        if (inFigure) {
+            parts << graphic;
+            continue;
+        }
+        QString label = QFileInfo(path).completeBaseName();
+        parts << QStringLiteral("\\begin{figure}[htbp]\n  \\centering\n  %1\n  \\caption{%2}\\label{fig:%3}\n\\end{figure}")
+                     .arg(graphic, caret ? QString() : QStringLiteral("{{cursor}}"), label);
+        caret = true;
+    }
+    return (lineBefore ? QStringLiteral("\n") : QString()) + parts.join(QLatin1Char('\n'))
+         + (lineAfter ? QStringLiteral("\n") : QString());
+}
+
+QVariantMap Backend::pasteImage(int position) {
+    const QClipboard *clipboard = QGuiApplication::clipboard();
+    const QMimeData *mime = clipboard ? clipboard->mimeData() : nullptr;
+    if (!mime)
+        return {};
+    // Files copied in a file manager come as their addresses.
+    if (mime->hasUrls()) {
+        QVariantList images;
+        for (const QUrl &url : mime->urls()) {
+            const QFileInfo file(url.toLocalFile());
+            if (!url.isLocalFile() || !file.isFile())
+                return {};
+            if (!usableAsIs(file.suffix()) && QImageReader::imageFormat(file.filePath()).isEmpty())
+                return {};
+            images << url;
+        }
+        if (!images.isEmpty())
+            return importImages(images, position);
+    }
+    // Office suites and browsers add a picture of copied text: the text wins.
+    if ((mime->hasText() && !mime->text().trimmed().isEmpty()) || !mime->hasImage())
+        return {};
+    const QImage image = qvariant_cast<QImage>(mime->imageData());
+    if (image.isNull())
+        return {};
+    const QString main = m_build.mainFile();
+    if (main.isEmpty())
+        return {{QStringLiteral("error"), tr("Save the document first, to know where its images go")}};
+    const QDir figures(QFileInfo(main).absolutePath() + QStringLiteral("/figures"));
+    figures.mkpath(QStringLiteral("."));
+    const QString path = freeImagePath(
+        figures, QStringLiteral("pasted-") + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")),
+        QStringLiteral("png"));
+    if (!image.save(path, "PNG"))
+        return {{QStringLiteral("error"), tr("Could not save the image in %1").arg(figures.path())}};
+    QVariantMap result = importImages({QUrl::fromLocalFile(path)}, position);
+    return result;
+}
+
+QVariantMap Backend::importImages(const QVariantList &urls, int position) {
+    const QString main = m_build.mainFile();
+    if (main.isEmpty())
+        return {{QStringLiteral("error"), tr("Save the document first, to know where its images go")}};
+    const QDir root = QFileInfo(main).absoluteDir();
+    const QDir figures(root.filePath(QStringLiteral("figures")));
+    QStringList placed;
+    for (const QVariant &value : urls) {
+        const QFileInfo source(value.toUrl().toLocalFile());
+        if (!source.isFile())
+            continue;
+        const QString relative = root.relativeFilePath(source.absoluteFilePath());
+        const bool inProject = !relative.startsWith(QLatin1String(".."));
+        if (usableAsIs(source.suffix())) {
+            // One already in the project is used where it is.
+            if (inProject) {
+                placed << relative;
+                continue;
+            }
+            figures.mkpath(QStringLiteral("."));
+            const QString target = freeImagePath(figures, source.completeBaseName(), source.suffix().toLower());
+            if (QFile::copy(source.absoluteFilePath(), target))
+                placed << root.relativeFilePath(target);
+            continue;
+        }
+        // GIF, WebP, BMP…: TeX reads none of them, so they become PNG.
+        QImageReader reader(source.absoluteFilePath());
+        reader.setAutoTransform(true);
+        const QImage image = reader.read();
+        if (image.isNull())
+            continue;
+        figures.mkpath(QStringLiteral("."));
+        const QString target = freeImagePath(figures, source.completeBaseName(), QStringLiteral("png"));
+        if (image.save(target, "PNG"))
+            placed << root.relativeFilePath(target);
+    }
+    if (placed.isEmpty())
+        return {{QStringLiteral("error"), tr("LaTeX cannot use these files as images")}};
+
+    QString before;
+    QString after;
+    if (m_document) {
+        const QTextBlock block = m_document->findBlock(qBound(0, position, m_document->characterCount() - 1));
+        before = block.text().left(position - block.position());
+        after = block.text().mid(position - block.position());
+    }
+    QString textBefore;
+    if (m_document) {
+        QTextCursor cursor(m_document);
+        cursor.setPosition(qBound(0, position, m_document->characterCount() - 1), QTextCursor::KeepAnchor);
+        textBefore = cursor.selectedText();
+        textBefore.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+    }
+    const bool inFigure = LatexProject::placeAt(textBefore, insideMath(position)) == QLatin1String("figure");
+    const QString body = figureBody(placed, inFigure, !before.trimmed().isEmpty(), !after.trimmed().isEmpty());
+
+    // \includegraphics needs graphicx, which beamer loads itself.
+    QString mainText;
+    const QString current = m_fileUrl.isLocalFile() ? QDir::cleanPath(m_fileUrl.toLocalFile()) : QString();
+    if (main == current && m_document) {
+        mainText = m_document->toPlainText();
+    } else {
+        QFile file(main);
+        if (file.open(QIODevice::ReadOnly))
+            mainText = QString::fromUtf8(file.read(1 << 20));
+    }
+    static const QRegularExpression graphicx(
+        QStringLiteral("\\\\usepackage(?:\\[[^\\]]*\\])?\\{[^}]*\\b(?:graphicx|graphbox)\\b|\\\\documentclass(?:\\[[^\\]]*\\])?\\{beamer\\}"));
+    QString status = placed.size() == 1 ? tr("Added %1").arg(placed.first()) : tr("Added %n images", "", int(placed.size()));
+    if (!graphicx.match(mainText).hasMatch())
+        status = tr("%1; load the graphicx package in the preamble").arg(status);
+    return {{QStringLiteral("body"), body},
+            {QStringLiteral("paths"), placed},
+            {QStringLiteral("status"), status}};
 }

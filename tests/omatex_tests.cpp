@@ -3209,6 +3209,92 @@ private slots:
         QCOMPARE(editor->property("text").toString(), QStringLiteral("$\\frac{}{}$"));
     }
 
+    void writesFiguresForImages() {
+        QCOMPARE(Backend::figureBody({QStringLiteral("figures/plot.png")}, false, false, false),
+                 QStringLiteral("\\begin{figure}[htbp]\n  \\centering\n"
+                                "  \\includegraphics[width=0.8\\linewidth]{figures/plot.png}\n"
+                                "  \\caption{{{cursor}}}\\label{fig:plot}\n\\end{figure}"));
+        // Inside a figure only the pictures; text around gets its own lines.
+        QCOMPARE(Backend::figureBody({QStringLiteral("a.png"), QStringLiteral("b.pdf")}, true, true, true),
+                 QStringLiteral("\n\\includegraphics[width=0.8\\linewidth]{a.png}\n"
+                                "\\includegraphics[width=0.8\\linewidth]{b.pdf}\n"));
+    }
+
+    void pastesAndDropsImagesAsFigures() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        writeFile(dir.filePath(QStringLiteral("main.tex")),
+                  "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\nText.\n\\end{document}\n");
+        Backend backend;
+        const auto forgetDraft = qScopeGuard([&backend] { backend.discardRecovery(); });
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../src/Main.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QScopedPointer<QObject> object(component.create());
+        auto *window = qobject_cast<QQuickWindow *>(object.data());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QMetaObject::invokeMethod(window, "requestOpen",
+                                  Q_ARG(QVariant, QUrl::fromLocalFile(dir.filePath(QStringLiteral("main.tex")))));
+        QTRY_COMPARE(backend.fileUrl(), QUrl::fromLocalFile(dir.filePath(QStringLiteral("main.tex"))));
+        QObject *editor = window->findChild<QObject *>(QStringLiteral("sourceEditor"));
+        QVERIFY(editor);
+        auto *editorItem = qobject_cast<QQuickItem *>(editor);
+        editorItem->forceActiveFocus();
+        // After "Text." on its line.
+        const int afterText = int(editor->property("text").toString().indexOf(QStringLiteral("Text.")) + 5);
+        editor->setProperty("cursorPosition", afterText);
+
+        QImage picture(40, 30, QImage::Format_RGB32);
+        picture.fill(Qt::darkCyan);
+        QGuiApplication::clipboard()->setImage(picture);
+        QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier);
+        QTRY_VERIFY(editor->property("text").toString().contains(QStringLiteral("\\begin{figure}")));
+        const QString text = editor->property("text").toString();
+        static const QRegularExpression graphic(QStringLiteral("\\{(figures/pasted-[0-9-]+\\.png)\\}"));
+        const QRegularExpressionMatch match = graphic.match(text);
+        QVERIFY2(match.hasMatch(), qPrintable(text));
+        QVERIFY(QImage(dir.filePath(match.captured(1))).size() == QSize(40, 30));
+        // On its own line after "Text.", the caret in the caption.
+        QVERIFY(text.contains(QStringLiteral("Text.\n\\begin{figure}[htbp]")));
+        const int caret = editor->property("cursorPosition").toInt();
+        QCOMPARE(text.mid(caret - 9, 10), QStringLiteral("\\caption{}"));
+        QCOMPARE(backend.status(), QStringLiteral("Added ") + match.captured(1));
+
+        // Copied text that also comes as a picture pastes as text.
+        auto *mixed = new QMimeData;
+        mixed->setText(QStringLiteral("plain"));
+        mixed->setImageData(picture);
+        QGuiApplication::clipboard()->setMimeData(mixed);
+        QCOMPARE(backend.pasteImage(0), QVariantMap());
+
+        // Dropped files: one in the project stays put, a BMP becomes PNG,
+        // a text file is no image.
+        QImage(8, 8, QImage::Format_RGB32).save(dir.filePath(QStringLiteral("here.png")));
+        QTemporaryDir outside;
+        QImage(8, 8, QImage::Format_RGB32).save(outside.filePath(QStringLiteral("Moving Dot.bmp")));
+        writeFile(outside.filePath(QStringLiteral("notes.txt")), "no image");
+        const QVariantMap dropped = backend.importImages(
+            {QUrl::fromLocalFile(dir.filePath(QStringLiteral("here.png"))),
+             QUrl::fromLocalFile(outside.filePath(QStringLiteral("Moving Dot.bmp"))),
+             QUrl::fromLocalFile(outside.filePath(QStringLiteral("notes.txt")))},
+            0);
+        QCOMPARE(dropped.value(QStringLiteral("paths")).toStringList(),
+                 QStringList({QStringLiteral("here.png"), QStringLiteral("figures/moving-dot.png")}));
+        QVERIFY(QFileInfo::exists(dir.filePath(QStringLiteral("figures/moving-dot.png"))));
+        QCOMPARE(backend.importImages({QUrl::fromLocalFile(outside.filePath(QStringLiteral("notes.txt")))}, 0)
+                     .value(QStringLiteral("error")).toString(),
+                 QStringLiteral("LaTeX cannot use these files as images"));
+
+        // Without graphicx the status says what to load.
+        editor->setProperty("text", QStringLiteral("\\documentclass{article}\n\\begin{document}\n\\end{document}\n"));
+        QVERIFY(backend.importImages({QUrl::fromLocalFile(dir.filePath(QStringLiteral("here.png")))}, 0)
+                    .value(QStringLiteral("status")).toString().contains(QStringLiteral("graphicx")));
+        QGuiApplication::clipboard()->clear();
+    }
+
     void readsTheSections() {
         const QList<LatexProject::OutlineItem> items = LatexProject::outlineItems(QStringLiteral(
             "\\chapter{Rings}\n"
