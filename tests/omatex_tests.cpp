@@ -2957,6 +2957,57 @@ private slots:
         QVERIFY(!menu->property("opened").toBool());
     }
 
+    void tellsWhereTheCaretIsForTips() {
+        const auto place = [](const QString &before, bool math = false) {
+            return LatexProject::placeAt(before, math);
+        };
+        QCOMPARE(place(QStringLiteral("\\documentclass{article}\n\\usepackage{x}\n")), QStringLiteral("preamble"));
+        const QString body = QStringLiteral("\\documentclass{article}\n\\begin{document}\n");
+        QCOMPARE(place(body), QStringLiteral("text"));
+        QCOMPARE(place(body + QStringLiteral("\\begin{itemize}\\item a")), QStringLiteral("list"));
+        QCOMPARE(place(body + QStringLiteral("\\begin{itemize}\\item a\\end{itemize} b")), QStringLiteral("text"));
+        // The innermost wins: a table inside a list item.
+        QCOMPARE(place(body + QStringLiteral("\\begin{enumerate}\\item\\begin{tabular}{ll} a &")), QStringLiteral("table"));
+        QCOMPARE(place(body + QStringLiteral("\\begin{figure}\\centering")), QStringLiteral("figure"));
+        QCOMPARE(place(body + QStringLiteral("\\begin{itemize}\\item $x"), true), QStringLiteral("math"));
+        // A commented begin opens nothing.
+        QCOMPARE(place(body + QStringLiteral("% \\begin{itemize}\n")), QStringLiteral("text"));
+        QVERIFY(!Backend::tipsFor(QStringLiteral("math")).isEmpty());
+        QVERIFY(!Backend::tipsFor(QStringLiteral("text")).isEmpty());
+    }
+
+    void writesATipAroundTheSelection() {
+        Backend backend;
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../src/Main.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QScopedPointer<QObject> object(component.create());
+        auto *window = qobject_cast<QQuickWindow *>(object.data());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QObject *editor = window->findChild<QObject *>(QStringLiteral("sourceEditor"));
+        QObject *panel = window->findChild<QObject *>(QStringLiteral("tipsPanel"));
+        QVERIFY(editor);
+        QVERIFY(panel);
+
+        editor->setProperty("text", QStringLiteral("Let $a + b$ be"));
+        QMetaObject::invokeMethod(editor, "forceActiveFocus");
+        // In the formula, with "a + b" selected.
+        QMetaObject::invokeMethod(editor, "select", Q_ARG(int, 5), Q_ARG(int, 10));
+        QCOMPARE(backend.insideMath(7), true);
+        QCOMPARE(backend.insideMath(2), false);
+        QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier);
+        QTRY_VERIFY(panel->property("opened").toBool());
+        QCOMPARE(panel->property("heading").toString(), QStringLiteral("In a formula"));
+        // The first tip is the fraction.
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!panel->property("opened").toBool());
+        QCOMPARE(editor->property("text").toString(), QStringLiteral("Let $\\frac{a + b}{}$ be"));
+        QCOMPARE(editor->property("cursorPosition").toInt(), 16);
+    }
+
     void showsAnExistingPdfAtOnce() {
         // A PDF already beside the document shows as soon as it opens, not
         // only once a build writes it again.

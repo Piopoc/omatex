@@ -1845,3 +1845,165 @@ void Backend::refreshCompletions() {
 QVariantList Backend::completions(const QString &kind, const QString &query) const {
     return LatexProject::filter(m_project.entries(kind), query);
 }
+
+bool Backend::insideMath(int position) const {
+    if (!m_document)
+        return false;
+    const int clamped = qBound(0, position, m_document->characterCount() - 1);
+    const QTextBlock block = m_document->findBlock(clamped);
+    if (!block.isValid())
+        return false;
+    // The tokenizer leaves in state where the text before the caret ends.
+    int state = block.previous().isValid() ? qMax(0, block.previous().userState()) : 0;
+    LatexHighlighter::tokens(block.text().left(clamped - block.position()), state);
+    return state > 0 && !LatexHighlighter::isVerbatim(state);
+}
+
+QVariantMap Backend::latexTips(int position) const {
+    QString before;
+    if (m_document) {
+        QTextCursor cursor(m_document);
+        cursor.setPosition(qBound(0, position, m_document->characterCount() - 1), QTextCursor::KeepAnchor);
+        before = cursor.selectedText();
+        before.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+    }
+    const QString place = LatexProject::placeAt(before, insideMath(position));
+    QString title;
+    if (place == QLatin1String("preamble"))
+        title = tr("In the preamble");
+    else if (place == QLatin1String("math"))
+        title = tr("In a formula");
+    else if (place == QLatin1String("list"))
+        title = tr("In a list");
+    else if (place == QLatin1String("table"))
+        title = tr("In a table");
+    else if (place == QLatin1String("figure"))
+        title = tr("In a figure");
+    else
+        title = tr("In the text");
+    return {{QStringLiteral("place"), place},
+            {QStringLiteral("title"), title},
+            {QStringLiteral("tips"), tipsFor(place)}};
+}
+
+QVariantList Backend::tipsFor(const QString &place) {
+    QVariantList list;
+    const auto add = [&list](const QString &command, const QString &description, const QString &body) {
+        list.append(QVariantMap{{QStringLiteral("command"), command},
+                                {QStringLiteral("description"), description},
+                                {QStringLiteral("body"), body}});
+    };
+    if (place == QLatin1String("math")) {
+        add(QStringLiteral("\\frac{a}{b}"), tr("A fraction; dfrac keeps it full size in the line"),
+            QStringLiteral("\\frac{{{cursor}}}{}"));
+        add(QStringLiteral("x^{2}  x_{i}"), tr("Braces hold more than one character up or down"),
+            QStringLiteral("^{{{cursor}}}"));
+        add(QStringLiteral("\\left( \\right)"), tr("Brackets that grow with what they hold"),
+            QStringLiteral("\\left( {{cursor}} \\right)"));
+        add(QStringLiteral("\\sqrt[n]{x}"), tr("A root, the index optional"),
+            QStringLiteral("\\sqrt{{{cursor}}}"));
+        add(QStringLiteral("\\sum_{i=1}^{n}"), tr("A sum with its limits; prod for a product"),
+            QStringLiteral("\\sum_{i=1}^{{{cursor}}}"));
+        add(QStringLiteral("\\int_{a}^{b} f(x)\\,dx"), tr("An integral; the thin space sets dx apart"),
+            QStringLiteral("\\int_{{{cursor}}}^{} \\,dx"));
+        add(QStringLiteral("\\mathbb{R}  \\mathcal{F}"), tr("Number sets and script letters (amssymb)"),
+            QStringLiteral("\\mathbb{{{cursor}}}"));
+        add(QStringLiteral("\\text{ if }"), tr("Words inside a formula, upright and spaced"),
+            QStringLiteral("\\text{{{cursor}}}"));
+        add(QStringLiteral("\\leq \\neq \\approx \\to \\cdot"), tr("Signs that have no key of their own"),
+            QStringLiteral("\\leq {{cursor}}"));
+        add(QStringLiteral("\\sin \\log \\operatorname{rank}"), tr("Function names stay upright"),
+            QStringLiteral("\\operatorname{{{cursor}}}"));
+        add(QStringLiteral("\\vec{v}  \\hat{x}  \\bar{x}"), tr("Accents over a letter"),
+            QStringLiteral("\\vec{{{cursor}}}"));
+        add(QStringLiteral("\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}"),
+            tr("A matrix: & between columns, a double backslash between rows"),
+            QStringLiteral("\\begin{pmatrix}\n  {{cursor}}\n\\end{pmatrix}"));
+        add(QStringLiteral("&=  \\\\  \\notag"), tr("In align: & lines up, a double backslash breaks, notag drops a number"),
+            QStringLiteral("&= {{cursor}}"));
+        return list;
+    }
+    if (place == QLatin1String("list")) {
+        add(QStringLiteral("\\item"), tr("Starts the next item; Enter writes it for you"),
+            QStringLiteral("\\item {{cursor}}"));
+        add(QStringLiteral("\\item[label]"), tr("An item with its own label, or a term in a description"),
+            QStringLiteral("\\item[{{cursor}}] "));
+        add(QStringLiteral("\\begin{itemize} … \\end{itemize}"), tr("A list inside an item nests one level down"),
+            QStringLiteral("\\begin{itemize}\n  \\item {{cursor}}\n\\end{itemize}"));
+        add(QStringLiteral("\\begin{enumerate}[label=(\\alph*)]"), tr("Letters or other numbering (enumitem)"),
+            QStringLiteral("\\begin{enumerate}[label=(\\alph*)]\n  \\item {{cursor}}\n\\end{enumerate}"));
+        add(QStringLiteral("\\setlength{\\itemsep}{0pt}"), tr("Tighter items, written after the begin"),
+            QStringLiteral("\\setlength{\\itemsep}{{{cursor}}0pt}"));
+        return list;
+    }
+    if (place == QLatin1String("table")) {
+        add(QStringLiteral("a & b \\\\"), tr("& between columns, a double backslash ends the row"),
+            QStringLiteral("{{cursor}} &  \\\\"));
+        add(QStringLiteral("\\toprule \\midrule \\bottomrule"), tr("Clean rules (booktabs) instead of hline"),
+            QStringLiteral("\\midrule{{cursor}}"));
+        add(QStringLiteral("\\multicolumn{2}{c}{…}"), tr("A cell across several columns"),
+            QStringLiteral("\\multicolumn{2}{c}{{{cursor}}}"));
+        add(QStringLiteral("{l c r p{3cm}}"), tr("Columns: left, centre, right, or a paragraph of a width"),
+            QStringLiteral("p{{{cursor}}3cm}"));
+        add(QStringLiteral("\\caption{…} \\label{tab:…}"), tr("The caption first, then the label that refers to it"),
+            QStringLiteral("\\caption{{{cursor}}}\n\\label{tab:}"));
+        add(QStringLiteral("\\centering"), tr("Centres the table inside its float"),
+            QStringLiteral("\\centering{{cursor}}"));
+        return list;
+    }
+    if (place == QLatin1String("figure")) {
+        add(QStringLiteral("\\includegraphics[width=\\linewidth]{…}"), tr("A picture as wide as the text (graphicx)"),
+            QStringLiteral("\\includegraphics[width=\\linewidth]{{{cursor}}}"));
+        add(QStringLiteral("\\caption{…} \\label{fig:…}"), tr("The caption first, then the label that refers to it"),
+            QStringLiteral("\\caption{{{cursor}}}\n\\label{fig:}"));
+        add(QStringLiteral("\\centering"), tr("Centres the picture inside its float"),
+            QStringLiteral("\\centering{{cursor}}"));
+        add(QStringLiteral("\\begin{figure}[htbp]"), tr("Where the float may go: here, top, bottom, own page"),
+            QStringLiteral("[htbp]{{cursor}}"));
+        add(QStringLiteral("\\begin{subfigure}{0.48\\linewidth}"), tr("Pictures side by side (subcaption)"),
+            QStringLiteral("\\begin{subfigure}{0.48\\linewidth}\n  {{cursor}}\n\\end{subfigure}"));
+        return list;
+    }
+    if (place == QLatin1String("preamble")) {
+        add(QStringLiteral("\\usepackage{amsmath, amssymb}"), tr("Math environments and symbols"),
+            QStringLiteral("\\usepackage{amsmath, amssymb}{{cursor}}"));
+        add(QStringLiteral("\\usepackage[italian]{babel}"), tr("Hyphenation and names in the document's language"),
+            QStringLiteral("\\usepackage[{{cursor}}italian]{babel}"));
+        add(QStringLiteral("\\usepackage[margin=2.5cm]{geometry}"), tr("Page margins"),
+            QStringLiteral("\\usepackage[margin={{cursor}}2.5cm]{geometry}"));
+        add(QStringLiteral("\\usepackage{graphicx}"), tr("Pictures with includegraphics"),
+            QStringLiteral("\\usepackage{graphicx}{{cursor}}"));
+        add(QStringLiteral("\\usepackage{booktabs}"), tr("Clean table rules"),
+            QStringLiteral("\\usepackage{booktabs}{{cursor}}"));
+        add(QStringLiteral("\\usepackage{hyperref}"), tr("Clickable references and links; load it last"),
+            QStringLiteral("\\usepackage{hyperref}{{cursor}}"));
+        add(QStringLiteral("\\usepackage[backend=biber]{biblatex}"), tr("A bibliography from a .bib file"),
+            QStringLiteral("\\usepackage[backend=biber]{biblatex}\n\\addbibresource{{{cursor}}refs.bib}"));
+        add(QStringLiteral("\\newcommand{\\R}{\\mathbb{R}}"), tr("A command of your own for what you write often"),
+            QStringLiteral("\\newcommand{\\{{cursor}}}{}"));
+        add(QStringLiteral("\\title{…} \\author{…} \\date{…}"), tr("What maketitle prints"),
+            QStringLiteral("\\title{{{cursor}}}\n\\author{}\n\\date{\\today}"));
+        return list;
+    }
+    add(QStringLiteral("$…$   \\[ … \\]"), tr("A formula in the line, or on its own"),
+        QStringLiteral("${{cursor}}$"));
+    add(QStringLiteral("\\emph{…}"), tr("Emphasis, Ctrl+I; textbf for bold, Ctrl+B"),
+        QStringLiteral("\\emph{{{cursor}}}"));
+    add(QStringLiteral("\\label{…}  \\ref{…}"), tr("Name a place, then refer to it; the number follows"),
+        QStringLiteral("\\label{{{cursor}}}"));
+    add(QStringLiteral("Figure~\\ref{…}"), tr("A tie keeps the word and its number on one line"),
+        QStringLiteral("~\\ref{{{cursor}}}"));
+    add(QStringLiteral("\\cite{…}"), tr("Cite an entry of the bibliography"),
+        QStringLiteral("\\cite{{{cursor}}}"));
+    add(QStringLiteral("\\footnote{…}"), tr("A note at the foot of the page"),
+        QStringLiteral("\\footnote{{{cursor}}}"));
+    add(QStringLiteral("``quotes''"), tr("Quotation marks that open and close"),
+        QStringLiteral("``{{cursor}}''"));
+    add(QStringLiteral("1--10   a---b"), tr("An en dash for ranges, an em dash for a break"),
+        QStringLiteral("--{{cursor}}"));
+    add(QStringLiteral("\\section{…}"), tr("A new section; subsection one level down"),
+        QStringLiteral("\\section{{{cursor}}}"));
+    add(QStringLiteral("\\begin{figure} … \\end{figure}"), tr("A picture with a caption that floats"),
+        QStringLiteral("\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=\\linewidth]{{{cursor}}}\n  \\caption{}\n  \\label{fig:}\n\\end{figure}"));
+    return list;
+}

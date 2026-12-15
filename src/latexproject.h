@@ -40,6 +40,9 @@ public:
     // Those the document defines with \newenvironment, or uses.
     static QStringList environments(const QString &text);
     static QStringList commonEnvironments();
+    // Where in the document the caret is, for the tips: preamble, math,
+    // list, table, figure or text. textBefore is the document up to it.
+    static QString placeAt(const QString &textBefore, bool inMath);
     // Matches first by prefix, then anywhere, case ignored; each as
     // {label, note} for the completion menu.
     static QVariantList filter(const QList<Entry> &entries, const QString &query, int limit = 60);

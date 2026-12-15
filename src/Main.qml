@@ -265,6 +265,25 @@ ApplicationWindow {
             terminalLoader.item.giveFocus();
     }
 
+    function openTips() {
+        var tips = backend.latexTips(editor.cursorPosition);
+        tipsPanel.heading = tips.title;
+        tipsPanel.commands = tips.tips;
+        tipsPanel.open();
+    }
+
+    // Writes a tip at the caret; a selection goes where its caret would.
+    function insertTip(body) {
+        var start = editor.selectionStart;
+        var end = editor.selectionEnd;
+        var selected = editor.getText(start, end);
+        if (selected.length > 0 && body.indexOf("{{cursor}}") >= 0)
+            body = body.replace("{{cursor}}", selected + "{{cursor}}");
+        var expanded = SlashCommands.expand(body);
+        editor.forceActiveFocus();
+        EditorMutations.replaceRange(editor, start, end, expanded.text, expanded.caret, expanded.caret);
+    }
+
     function openGitPanel() {
         backend.refreshGit();
         gitPanel.commands = backend.gitCommands();
@@ -560,6 +579,12 @@ ApplicationWindow {
                 backend.save();
             backend.build.compile();
         }
+    }
+
+    Shortcut {
+        sequence: "Ctrl+T"
+        enabled: win.appShortcuts
+        onActivated: win.openTips()
     }
 
     Shortcut {
@@ -1603,6 +1628,21 @@ ApplicationWindow {
                                  startHeight + startY - y));
                 }
             }
+        }
+
+        TipsPanel {
+            id: tipsPanel
+            textScale: win.textScale
+            fontFamily: backend.editorFont
+            panelColor: win.panelColor
+            textColor: win.textColor
+            mutedColor: win.mutedColor
+            highlightColor: backend.themeAccent
+            highlightTextColor: backend.themeAccentForeground
+            containerWidth: win.width
+            containerHeight: win.height
+            onChosen: function(body) { win.insertTip(body); }
+            onClosed: win.focusContent()
         }
 
         GitPanel {

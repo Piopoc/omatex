@@ -246,6 +246,47 @@ QStringList LatexProject::commonEnvironments() {
             QStringLiteral("tikzpicture"), QStringLiteral("verbatim")};
 }
 
+QString LatexProject::placeAt(const QString &textBefore, bool inMath) {
+    const QString code = withoutComments(textBefore);
+    if (code.contains(QLatin1String("\\documentclass")) && !code.contains(QLatin1String("\\begin{document}")))
+        return QStringLiteral("preamble");
+    if (inMath)
+        return QStringLiteral("math");
+    // The environments still open at the caret, innermost last.
+    static const QRegularExpression edge(QStringLiteral("\\\\(begin|end)\\{([A-Za-z*]+)\\}"));
+    QStringList open;
+    auto matches = edge.globalMatch(code);
+    while (matches.hasNext()) {
+        const QRegularExpressionMatch match = matches.next();
+        if (match.captured(1) == QLatin1String("begin")) {
+            open << match.captured(2);
+        } else {
+            const qsizetype at = open.lastIndexOf(match.captured(2));
+            if (at >= 0)
+                open = open.mid(0, at);
+        }
+    }
+    static const QHash<QString, QString> places{
+        {QStringLiteral("itemize"), QStringLiteral("list")},
+        {QStringLiteral("enumerate"), QStringLiteral("list")},
+        {QStringLiteral("description"), QStringLiteral("list")},
+        {QStringLiteral("tabular"), QStringLiteral("table")},
+        {QStringLiteral("tabular*"), QStringLiteral("table")},
+        {QStringLiteral("tabularx"), QStringLiteral("table")},
+        {QStringLiteral("longtable"), QStringLiteral("table")},
+        {QStringLiteral("table"), QStringLiteral("table")},
+        {QStringLiteral("figure"), QStringLiteral("figure")},
+        {QStringLiteral("figure*"), QStringLiteral("figure")},
+        {QStringLiteral("subfigure"), QStringLiteral("figure")},
+        {QStringLiteral("wrapfigure"), QStringLiteral("figure")}};
+    for (auto it = open.crbegin(); it != open.crend(); ++it) {
+        const QString place = places.value(*it);
+        if (!place.isEmpty())
+            return place;
+    }
+    return QStringLiteral("text");
+}
+
 QVariantList LatexProject::filter(const QList<Entry> &entries, const QString &query, int limit) {
     QList<const Entry *> starting;
     QList<const Entry *> containing;

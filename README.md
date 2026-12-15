@@ -27,6 +27,9 @@ Omarchy's Markdown writer, and keeps its look, theme and keyboard feel.
   `\input{…}` and `\includegraphics{…}`.
 - Right click on a `.tex` file in the tree to make it the main file of its
   folder, for chapters the automatic search cannot place.
+- LaTeX tips (Ctrl+T) for where the caret is: in a formula, a list, a table,
+  a figure, the preamble or the text; choosing one writes it at the caret,
+  around the selection if there is one.
 - `/` snippets for environments, figures, tables and math; Enter continues
   `\item` lists and closes a `\begin{…}` with its `\end{…}`.
 - File tree (Ctrl+\\), integrated terminal (Ctrl+J) and git commands (Ctrl+H).
@@ -38,6 +41,7 @@ Omarchy's Markdown writer, and keeps its look, theme and keyboard feel.
 | Ctrl+E | Show or hide the PDF |
 | Ctrl+Enter | Compile now |
 | Ctrl+. | Show the caret in the PDF |
+| Ctrl+T | LaTeX tips |
 | Ctrl+click on the PDF | Go to the source |
 | Ctrl+B / Ctrl+I | `\textbf{…}` / `\emph{…}` |
 | Ctrl+K | `\href{…}{…}` |

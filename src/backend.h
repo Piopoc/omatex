@@ -176,6 +176,11 @@ public:
     // Reads the project again (only the files that changed) before a menu.
     Q_INVOKABLE void refreshCompletions();
     Q_INVOKABLE QVariantList completions(const QString &kind, const QString &query) const;
+    // Tips for where the caret is: {place, title, tips: [{command,
+    // description, body}]}, body written as a snippet with {{cursor}}.
+    Q_INVOKABLE QVariantMap latexTips(int position) const;
+    Q_INVOKABLE bool insideMath(int position) const;
+    static QVariantList tipsFor(const QString &place);
     Q_INVOKABLE QVariantMap windowGeometry() const;
     Q_INVOKABLE void saveWindowGeometry(int x, int y, int width, int height, bool maximized);
     Q_INVOKABLE void documentFontChanged();
