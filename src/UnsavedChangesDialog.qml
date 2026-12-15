@@ -4,7 +4,7 @@ import QtQuick.Controls
 Dialog {
     id: root
 
-    property string fileName: "Untitled.md"
+    property string fileName: "Untitled.tex"
     property bool darkMode: true
     property color pageColor: darkMode ? "#101010" : "#f4f4f4"
     property color textColor: darkMode ? "#d0d0d0" : "#42464c"

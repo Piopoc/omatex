@@ -1,20 +1,25 @@
 #!/bin/bash
 set -euo pipefail
 
-# Builds this checkout and installs it over the packaged Omatex without
-# touching it: /usr/local/bin comes before /usr/bin on the PATH, so the
-# launcher, Super+Shift+W and `omatex` in a terminal all find this one,
-# and pacman never writes there. `bin/install-local --remove` goes back to
-# the packaged app.
+# Builds this checkout and installs it for this machine: the program in
+# /usr/local/bin, which is on every PATH, and its launcher and icon in
+# ~/.local/share, where the app launcher and file managers find them.
+# `bin/install-local --remove` takes all three away again.
 root="$(cd "$(dirname "$0")/.." && pwd)"
 target=/usr/local/bin/omatex
+applications="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
 
 if [[ ${1:-} == --remove ]]; then
   sudo rm -f "$target"
-  echo "Removed $target; the packaged Omatex is back."
+  rm -f "$applications/omatex.desktop" "$icons/omatex.svg"
+  echo "Removed omatex."
   exit 0
 fi
 
 "$root/bin/build"
 sudo install -Dm755 "$root/build/omatex" "$target"
+install -Dm644 "$root/pkgbuild/omatex.desktop" "$applications/omatex.desktop"
+install -Dm644 "$root/pkgbuild/omatex.svg" "$icons/omatex.svg"
+update-desktop-database -q "$applications" 2>/dev/null || true
 echo "Installed $(git -C "$root" rev-parse --short HEAD) to $target"

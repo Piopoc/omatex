@@ -13,7 +13,7 @@ ApplicationWindow {
     minimumWidth: 720
     minimumHeight: 520
     visible: true
-    title: (backend.modified ? "* " : "") + backend.fileName + " - " + qsTr("Write")
+    title: (backend.modified ? "* " : "") + backend.fileName + " - omatex"
 
     readonly property bool darkMode: backend.darkMode
     readonly property color pageColor: backend.themeBackground
@@ -37,9 +37,9 @@ ApplicationWindow {
     // window's width less a margin of a few characters.
     readonly property int editorWidth: backend.columnChars > 0
         ? Math.min(Math.round(writerFontMetrics.averageCharacterWidth * backend.columnChars),
-                   Math.max(360, contentAreaWidth - Math.round(writerFontMetrics.averageCharacterWidth * 20)),
-                   Math.max(0, contentAreaWidth - 48))
-        : Math.max(0, contentAreaWidth - 48 - Math.round(writerFontMetrics.averageCharacterWidth * 4))
+                   Math.max(360, editorAreaWidth - Math.round(writerFontMetrics.averageCharacterWidth * 20)),
+                   Math.max(0, editorAreaWidth - 48))
+        : Math.max(0, editorAreaWidth - 48 - Math.round(writerFontMetrics.averageCharacterWidth * 4))
     // The file tree down the left and the terminal along the bottom.
     property bool treeOpen: false
     property bool terminalOpen: false
@@ -62,10 +62,13 @@ ApplicationWindow {
     property bool replaceOpen: false
     property bool awaitingPendingSave: false
     property int lastWindowVisibility: Window.Windowed
-    // The rendered document stands in for the editor while this is on.
-    property bool previewMode: false
-    // The preview page was drawn for a theme, font or width since changed.
-    property bool previewStale: false
+    // The PDF beside the source, and the share of the width it takes.
+    property bool pdfOpen: true
+    property real pdfShare: 0.5
+    readonly property int pdfWidth: pdfOpen ? Math.round(contentAreaWidth * pdfShare) : 0
+    readonly property int editorAreaWidth: contentAreaWidth - pdfWidth
+    // A line to put the caret on once the file being opened has loaded.
+    property int pendingLine: -1
     // Where the "/" that opened the slash menu sits, or -1 with no menu.
     property int slashStart: -1
     // Between the "/" key and the slash landing in the text, when the caret
@@ -130,66 +133,49 @@ ApplicationWindow {
             : Window.FullScreen;
     }
 
-    // How far down the editor is, as a fraction, which is how the editor and
-    // the preview hand the reading place to each other.
-    function editorScrollFraction() {
-        var range = editorFlick.contentHeight - editorFlick.height;
-        return range > 0 ? editorFlick.contentY / range : 0;
+    function togglePdf() {
+        pdfOpen = !pdfOpen;
+        if (!pdfOpen)
+            editor.forceActiveFocus();
     }
 
-    function togglePreview() {
-        if (!previewMode) {
-            if (searchOpen)
-                closeSearch();
-            closeSlash();
-            var fraction = editorScrollFraction();
-            previewMode = true;
-            if (previewLoader.item) {
-                previewLoader.item.initialFraction = fraction;
-                if (previewStale)
-                    previewLoader.item.reload();
-                else
-                    previewLoader.item.refresh();
-                previewStale = false;
-            } else {
-                previewLoader.startFraction = fraction;
-                previewLoader.active = true;
-            }
-            if (previewLoader.item)
-                previewLoader.item.giveFocus();
-            return;
+    // Puts the caret at the start of a line, counted from 1.
+    function goToLine(line) {
+        var text = editor.text;
+        var position = 0;
+        for (var i = 1; i < line && position >= 0; ++i) {
+            position = text.indexOf("\n", position);
+            if (position >= 0)
+                ++position;
         }
-
-        if (previewLoader.item) {
-            previewLoader.item.scrollFraction(function(fraction) {
-                var range = editorFlick.contentHeight - editorFlick.height;
-                editorFlick.scrollTo(Math.max(0, range) * fraction);
-            });
-        }
-        previewMode = false;
+        if (position < 0)
+            position = text.length;
         editor.forceActiveFocus();
+        editor.cursorPosition = position;
+        editorFlick.ensureCursorVisible();
     }
 
-    // A new theme, font, size or width redraws a preview on screen in place,
-    // and one off screen when it next shows.
-    function previewStyleChanged() {
-        if (!previewLoader.item)
+    function currentFilePath() {
+        var url = backend.fileUrl.toString();
+        return url.indexOf("file://") === 0 ? decodeURIComponent(url.slice(7)) : "";
+    }
+
+    // An error in this file moves the caret to it; one in another file of
+    // the project opens that file first.
+    function showError(error) {
+        if (!error || !error.file)
             return;
-        if (!previewMode) {
-            previewStale = true;
+        if (error.file === currentFilePath()) {
+            if (error.line > 0)
+                goToLine(error.line);
             return;
         }
-        previewLoader.item.scrollFraction(function(fraction) {
-            previewLoader.item.initialFraction = fraction;
-            previewLoader.item.reload();
-        });
+        pendingLine = error.line;
+        requestOpen("file://" + error.file);
     }
 
     function focusContent() {
-        if (previewMode && previewLoader.item)
-            previewLoader.item.giveFocus();
-        else
-            editor.forceActiveFocus();
+        editor.forceActiveFocus();
     }
 
     function toggleTree() {
@@ -284,12 +270,6 @@ ApplicationWindow {
         repeat: true
         running: win.treeOpen || gitPanel.opened
         onTriggered: backend.refreshGit()
-    }
-
-    // Leaves the preview first, for the shortcuts that act on the source.
-    function showEditor() {
-        if (previewMode)
-            togglePreview();
     }
 
     function openSlash(position) {
@@ -447,7 +427,6 @@ ApplicationWindow {
         sequence: "Ctrl+R"
         enabled: win.appShortcuts
         onActivated: {
-            win.showEditor();
             win.openSearch(true);
         }
     }
@@ -474,7 +453,18 @@ ApplicationWindow {
     Shortcut {
         sequence: "Ctrl+E"
         enabled: win.appShortcuts
-        onActivated: win.togglePreview()
+        onActivated: win.togglePdf()
+    }
+
+    // Builds now rather than after the pause that follows typing.
+    Shortcut {
+        sequences: ["Ctrl+Return", "Ctrl+Enter"]
+        enabled: win.appShortcuts
+        onActivated: {
+            if (backend.modified)
+                backend.save();
+            backend.build.compile();
+        }
     }
 
     Shortcut {
@@ -486,28 +476,21 @@ ApplicationWindow {
     Shortcut {
         sequence: "Ctrl+B"
         context: Qt.WindowShortcut
-        enabled: !win.previewMode && win.appShortcuts
-        onActivated: editor.wrapSelection("**")
+        enabled: win.appShortcuts
+        onActivated: editor.wrapCommand("textbf")
     }
 
     Shortcut {
         sequence: "Ctrl+I"
         context: Qt.WindowShortcut
-        enabled: !win.previewMode && win.appShortcuts
-        onActivated: editor.wrapSelection("*")
-    }
-
-    Shortcut {
-        sequence: "Ctrl+Shift+X"
-        context: Qt.WindowShortcut
-        enabled: !win.previewMode && win.appShortcuts
-        onActivated: editor.wrapSelection("~~")
+        enabled: win.appShortcuts
+        onActivated: editor.wrapCommand("emph")
     }
 
     Shortcut {
         sequence: "Ctrl+K"
         context: Qt.WindowShortcut
-        enabled: !win.previewMode && win.appShortcuts
+        enabled: win.appShortcuts
         onActivated: editor.insertLink()
     }
 
@@ -556,18 +539,6 @@ ApplicationWindow {
     }
 
     Shortcut {
-        sequence: "Ctrl+P"
-        enabled: win.appShortcuts
-        onActivated: backend.printDocument()
-    }
-
-    Shortcut {
-        sequence: "Ctrl+Shift+C"
-        enabled: win.appShortcuts
-        onActivated: backend.copyAsHtml()
-    }
-
-    Shortcut {
         sequences: ["Meta+F", "F11"]
         enabled: win.appShortcuts
         onActivated: toggleFullScreen()
@@ -576,14 +547,14 @@ ApplicationWindow {
     Shortcut {
         sequence: "Ctrl+Z"
         context: Qt.WindowShortcut
-        enabled: !win.previewMode && win.appShortcuts
+        enabled: win.appShortcuts
         onActivated: editor.undo()
     }
 
     Shortcut {
         sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]
         context: Qt.WindowShortcut
-        enabled: !win.previewMode && win.appShortcuts
+        enabled: win.appShortcuts
         onActivated: editor.redo()
     }
 
@@ -591,7 +562,6 @@ ApplicationWindow {
         sequence: "Ctrl+F"
         enabled: win.appShortcuts
         onActivated: {
-            win.showEditor();
             win.openSearch(false);
         }
     }
@@ -630,20 +600,17 @@ ApplicationWindow {
                 win.completePendingAction();
         }
 
-        function onThemeColorsChanged() { win.previewStyleChanged(); }
-        function onEditorFontChanged() { win.previewStyleChanged(); }
-        function onColumnCharsChanged() { win.previewStyleChanged(); }
-        function onTextScaleChanged() { win.previewStyleChanged(); }
 
         // Inserting the file leaves the caret at its end; start at the top.
         function onFileOpened() {
             win.closeSlash();
-            if (win.previewMode && previewLoader.item) {
-                previewLoader.item.initialFraction = 0;
-                previewLoader.item.reload();
-            }
             editor.cursorPosition = 0;
             editorFlick.scrollTo(0);
+            if (win.pendingLine > 0) {
+                var line = win.pendingLine;
+                win.pendingLine = -1;
+                Qt.callLater(function() { win.goToLine(line); });
+            }
             if (win.searchOpen) {
                 win.searchMatchIndex = -1;
                 win.updateSearch(false);
@@ -761,9 +728,8 @@ ApplicationWindow {
             id: editorFlick
             objectName: "editorScroll"
             anchors.fill: parent
-            visible: !win.previewMode
             anchors.leftMargin: 24 + (win.treeOpen ? win.treeWidth : 0)
-            anchors.rightMargin: 24
+            anchors.rightMargin: 24 + win.pdfWidth
             // Inset the scrolling area by the footer strip at both ends, so
             // scrolled text never runs under the footer buttons, status, or
             // word count, and stops just as far short of the top edge.
@@ -893,8 +859,7 @@ ApplicationWindow {
                     }
 
                     scrollLinger.restart();
-                    // Pixel for pixel, the text crawls under the fingers
-                    // next to the preview, which Chromium scrolls faster.
+                    // Pixel for pixel, the text crawls under the fingers.
                     if (wheel.pixelDelta.y !== 0)
                         editorFlick.scrollTo(editorFlick.clampContentY(
                             editorFlick.contentY - wheel.pixelDelta.y * backend.touchpadScrollFactor));
@@ -1040,179 +1005,120 @@ ApplicationWindow {
                     EditorMutations.replaceRange(editor, selectionStart, selectionEnd, replacement);
                 }
 
-                function wrapSelection(marker) {
+                // Wraps the selection in \command{…}, or takes it out of one
+                // it is already in; with nothing selected it opens an empty
+                // one to type into.
+                function wrapCommand(command) {
                     forceActiveFocus();
-                    EditorMutations.toggleWrap(editor, marker,
-                                               backend.emphasisSpanAt(cursorPosition, marker));
+                    var start = selectionStart;
+                    var end = selectionEnd;
+                    var all = rawText();
+                    var opening = "\\" + command + "{";
+                    if (all.slice(start - opening.length, start) === opening && all.charAt(end) === "}") {
+                        var inner = all.slice(start, end);
+                        EditorMutations.replaceRange(editor, start - opening.length, end + 1, inner,
+                                                     0, inner.length);
+                        return;
+                    }
+                    var selected = all.slice(start, end);
+                    if (selected.indexOf(opening) === 0 && selected.charAt(selected.length - 1) === "}") {
+                        var unwrapped = selected.slice(opening.length, -1);
+                        EditorMutations.replaceRange(editor, start, end, unwrapped, 0, unwrapped.length);
+                        return;
+                    }
+                    EditorMutations.replaceRange(editor, start, end, opening + selected + "}",
+                                                 opening.length, opening.length + selected.length);
                 }
 
+                // \url{…} for an address on the clipboard alone, \href{…}{…}
+                // around selected text, with the caret on what is left to fill in.
                 function insertLink() {
                     forceActiveFocus();
                     var start = selectionStart;
                     var end = selectionEnd;
                     var selected = rawText().slice(start, end);
                     var url = backend.clipboardUrl();
-                    var label = selected.length > 0 ? selected : qsTr("link text");
-                    var markdown = markdownLink(label, url.length > 0 ? url : "https://");
-                    var labelLength = escapeMarkdownLinkText(label).length;
-                    if (selected.length === 0) {
-                        EditorMutations.replaceRange(editor, start, end, markdown,
-                                                     1, 1 + labelLength);
-                    } else if (url.length === 0) {
-                        EditorMutations.replaceRange(editor, start, end, markdown,
-                                                     labelLength + 3,
-                                                     markdown.length - 1);
-                    } else {
-                        EditorMutations.replaceRange(editor, start, end, markdown);
-                    }
-                }
-
-                function smartReturn(softBreak) {
-                    if (softBreak) {
-                        replaceSelectionWith("\n");
+                    if (selected.length === 0 && url.length > 0) {
+                        EditorMutations.replaceRange(editor, start, end, "\\url{" + url + "}");
                         return;
                     }
+                    var label = selected.length > 0 ? selected : qsTr("link text");
+                    var target = url.length > 0 ? url : "https://";
+                    var link = "\\href{" + target + "}{" + label + "}";
+                    if (url.length === 0)
+                        EditorMutations.replaceRange(editor, start, end, link, 6, 6 + target.length);
+                    else
+                        EditorMutations.replaceRange(editor, start, end, link,
+                                                     link.length - 1 - label.length, link.length - 1);
+                }
+
+                // A new line keeps the indentation of the one above. In a list
+                // it starts the next \item, and an empty \item ends the list;
+                // after \begin{name} it writes the \end{name} below, unless the
+                // document already closes it.
+                function smartReturn(softBreak) {
                     var start = selectionStart;
                     var end = selectionEnd;
                     var docText = text;
                     var lineStart = start > 0 ? docText.lastIndexOf("\n", start - 1) + 1 : 0;
-                    if (backend.insideFence(start)) {
-                        replaceSelectionWith("\n");
-                        return;
-                    }
-                    // Raw, as its indentation is copied onto the next line.
                     var line = rawText().slice(lineStart, start);
-                    var match = line.match(/^(\s*)([-+*]|\d+[.)]|>+)\s+(.*)$/);
-                    if (match) {
-                        if (match[3].length === 0) {
-                            EditorMutations.replaceRange(editor, lineStart, end, "\n");
-                        } else {
-                            var marker = match[2];
-                            if (/^\d/.test(marker))
-                                marker = (parseInt(marker) + 1) + marker.slice(-1);
-                            replaceSelectionWith("\n" + match[1] + marker + " ");
+                    var indent = line.match(/^[ \t]*/)[0];
+                    if (softBreak || backend.insideVerbatim(start)) {
+                        replaceSelectionWith("\n" + (softBreak ? "" : indent));
+                        return;
+                    }
+                    var item = line.match(/^([ \t]*)\\item(\[[^\]]*\])?[ \t]*(.*)$/);
+                    if (item) {
+                        if (item[3].length === 0 && !item[2]) {
+                            EditorMutations.replaceRange(editor, lineStart, end, item[1]);
+                            return;
                         }
+                        replaceSelectionWith("\n" + item[1] + "\\item ");
                         return;
                     }
-                    // A new paragraph stands apart from the one above it by a
-                    // blank line, which is the second break here. A line that
-                    // is already blank has nothing to stand apart from, so
-                    // that break would only be a gap nobody asked for.
-                    // The break lands on what the selection leaves behind, which
-                    // is not the caret's line when it was dragged right to left.
-                    var head = docText.slice(lineStart, start);
-                    var lineEnd = docText.indexOf("\n", end);
-                    var rest = lineEnd < 0 ? docText.slice(end)
-                                           : docText.slice(end, lineEnd);
-                    if (/^\s*$/.test(head) && /^\s*$/.test(rest)) {
-                        replaceSelectionWith("\n");
-                        return;
+                    var begin = line.match(/\\begin\{([^}]+)\}(\[[^\]]*\]|\{[^}]*\})*\s*$/);
+                    if (begin && end === start) {
+                        var name = begin[1];
+                        var all = rawText();
+                        var opened = all.split("\\begin{" + name + "}").length - 1;
+                        var closed = all.split("\\end{" + name + "}").length - 1;
+                        if (opened > closed) {
+                            var first = /^(itemize|enumerate|description)$/.test(name) ? "\\item " : "";
+                            var body = "\n" + indent + "  " + first;
+                            replaceSelectionWith(body + "\n" + indent + "\\end{" + name + "}");
+                            cursorPosition = start + body.length;
+                            return;
+                        }
                     }
-                    replaceSelectionWith("\n\n");
+                    replaceSelectionWith("\n" + indent);
                 }
 
-                // Tab nests the list items the caret or selection touches four
-                // spaces deeper, and Shift+Tab lifts them back out by the same
-                // step. Lines that are neither items, their indented
-                // continuations, nor blank, and code fences, leave Tab alone.
-                function indentListItems(outdent) {
-                    // "* * *" and "- - -" are rules, not items.
-                    var listItem = function(line) {
-                        return /^[ \t]*(?:[-+*]|\d+[.)])[ \t]/.test(line)
-                            && !/^ {0,3}([-*])([ \t]*\1){2,}[ \t]*$/.test(line);
-                    };
-                    // A tab runs to the next four-column stop.
-                    var columns = function(line) {
-                        return line.match(/^[ \t]*/)[0].split("").reduce(function(column, c) {
-                            return c === "\t" ? column + 4 - column % 4 : column + 1;
-                        }, 0);
-                    };
-
-                    // A selection that ends at the start of a line leaves it be.
-                    // lastIndexOf would read -1 as 0, a newline right there.
+                // Tab and Shift+Tab move every line a selection touches two
+                // spaces in or out; Shift+Tab alone moves the caret's line out.
+                function indentLines(outdent) {
                     var docText = text;
+                    var multiLine = docText.slice(selectionStart, selectionEnd).indexOf("\n") >= 0;
+                    if (!multiLine && !outdent)
+                        return false;
                     var start = selectionStart > 0 ? docText.lastIndexOf("\n", selectionStart - 1) + 1 : 0;
                     var end = docText.indexOf("\n", Math.max(start, selectionEnd - 1));
                     if (end < 0)
                         end = docText.length;
-                    // A line separator breaks a line on screen as a newline does,
-                    // and each line keeps the one it had.
-                    var parts = rawText().slice(start, end).split(/(\n|\u2028)/);
-                    var lines = parts.filter(function(part, i) { return i % 2 === 0; });
-                    // The selection starts at an item and holds only lines that
-                    // belong to one: other items, blanks, and indented lines.
-                    // A fence indented under an item moves along with it whole;
-                    // a selection that starts or ends inside code would split it.
-                    var filled = lines.filter(function(line) { return /\S/.test(line); });
-                    if (!listItem(filled[0] || "")
-                        || filled.some(function(line) { return /^\S/.test(line) && !listItem(line); })
-                        || backend.insideFence(start)
-                        || backend.insideFence(end))
-                        return false;
-
-                    // Every line moves by the same step, so the nesting within
-                    // the selection is kept. Four spaces nest under any marker
-                    // up to "99.", and Shift+Tab lifts no further than the
-                    // shallowest line can go.
-                    var step = outdent ? -Math.min.apply(null, [4].concat(filled.map(columns))) : 4;
-                    if (step === 0)
-                        return true;
+                    var lines = rawText().slice(start, end).split("\n");
                     var moved = lines.map(function(line) {
-                        var lead = line.match(/^[ \t]*/)[0];
-                        return /\S/.test(line)
-                            ? " ".repeat(columns(line) + step) + line.slice(lead.length)
-                            : line;
+                        if (outdent)
+                            return line.replace(/^( {1,2}|\t)/, "");
+                        return /\S/.test(line) ? "  " + line : line;
                     });
-                    var nested = moved.map(function(line, i) {
-                        return i > 0 ? parts[2 * i - 1] + line : line;
-                    }).join("");
-                    var from = Math.max(start, selectionStart + moved[0].length - lines[0].length);
-                    // Neither end of the selection leaves its line, even when
-                    // the indent it sat in is gone.
-                    var lastStart = start + nested.length - moved[moved.length - 1].length;
-                    var to = Math.max(from, lastStart, selectionEnd + nested.length - (end - start));
+                    var joined = moved.join("\n");
                     var forward = cursorPosition === selectionEnd;
-                    replaceText(start, end, nested);
-                    select(forward ? from : to, forward ? to : from);
-                    return true;
-                }
-
-                function escapeMarkdownLinkText(linkText) {
-                    return linkText.replace(/\\/g, "\\\\")
-                                   .replace(/\[/g, "\\[")
-                                   .replace(/\]/g, "\\]");
-                }
-
-                function escapeMarkdownLinkDestination(linkUrl) {
-                    return linkUrl.replace(/\\/g, "\\\\")
-                                  .replace(/\(/g, "\\(")
-                                  .replace(/\)/g, "\\)");
-                }
-
-                function markdownLink(label, url) {
-                    return "[" + escapeMarkdownLinkText(label) + "]("
-                        + escapeMarkdownLinkDestination(url) + ")";
-                }
-
-                function pasteClipboardUrlAsMarkdownLink() {
-                    var start = selectionStart;
-                    var end = selectionEnd;
-                    if (start === end)
-                        return false;
-
-                    var url = backend.clipboardUrl();
-                    if (url === "")
-                        return false;
-
-                    var selected = rawText().slice(start, end);
-                    var leading = selected.match(/^\s*/)[0];
-                    var trailing = selected.match(/\s*$/)[0];
-                    var linkText = selected.slice(leading.length,
-                                                  selected.length - trailing.length);
-                    if (linkText === "")
-                        return false;
-
-                    replaceSelectionWith(leading + markdownLink(linkText, url) + trailing);
+                    var from = Math.max(start, selectionStart + moved[0].length - lines[0].length);
+                    var to = Math.max(from, selectionEnd + joined.length - (end - start));
+                    replaceText(start, end, joined);
+                    if (from === to)
+                        cursorPosition = from;
+                    else
+                        select(forward ? from : to, forward ? to : from);
                     return true;
                 }
 
@@ -1244,56 +1150,6 @@ ApplicationWindow {
                         cursorPosition = target;
                 }
 
-                function deleteParagraphBreakBehindCursor() {
-                    if (selectionStart !== selectionEnd || cursorPosition < 2)
-                        return false;
-
-                    // getText reads just the two characters, where text would
-                    // copy the whole document on every Backspace.
-                    if (getText(cursorPosition - 2, cursorPosition) !== "\n\n")
-                        return false;
-
-                    var start = cursorPosition - 2;
-                    var docText = text;
-                    var lineEnd = docText.indexOf("\n", cursorPosition);
-                    var line = lineEnd < 0 ? docText.slice(cursorPosition)
-                                           : docText.slice(cursorPosition, lineEnd);
-                    // Something on the caret's line and the pair above it is a
-                    // paragraph break and nothing else, either the one Return
-                    // wrote to end a paragraph or the one the writer is now
-                    // closing to join what it separates. Both breaks go.
-                    if (/^\s*$/.test(line)) {
-                        // On a blank line Return writes a single break, so up
-                        // here the pair may be that break and one that was
-                        // already in the document. Above a blank line Return
-                        // writes a single break too, and so wrote neither of
-                        // these.
-                        var aboveStart = start > 0 ? docText.lastIndexOf("\n", start - 1) + 1 : 0;
-                        var above = docText.slice(aboveStart, start);
-                        if (/^\s*$/.test(above))
-                            return false;
-                        // Past that the two Returns leave the same text and the
-                        // same caret, and no reading of either says which was
-                        // pressed. What decides instead is that the gap is left
-                        // standing: both breaks go only while a blank line of
-                        // it survives them. The end of the document below the
-                        // caret leaves it none...
-                        if (lineEnd < 0)
-                            return false;
-                        // ...and so does the next paragraph, which the pair
-                        // would otherwise be pulled up against.
-                        var belowEnd = docText.indexOf("\n", lineEnd + 1);
-                        var below = belowEnd < 0 ? docText.slice(lineEnd + 1)
-                                                 : docText.slice(lineEnd + 1, belowEnd);
-                        if (!/^\s*$/.test(below))
-                            return false;
-                    }
-
-                    remove(start, cursorPosition);
-                    cursorPosition = start;
-                    return true;
-                }
-
                 Keys.priority: Keys.BeforeItem
                 Keys.onPressed: function(event) {
                     // The slash menu is steered from here, as typing never
@@ -1320,7 +1176,7 @@ ApplicationWindow {
                     // what follows it.
                     if (event.text === "/"
                             && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
-                            && !backend.insideFence(selectionStart)
+                            && !backend.insideVerbatim(selectionStart)
                             && SlashCommands.opensMenuAfter(
                                    selectionStart > 0 ? getText(selectionStart - 1, selectionStart) : "")) {
                         win.openSlash(selectionStart);
@@ -1333,8 +1189,7 @@ ApplicationWindow {
                         && (event.modifiers & Qt.ShiftModifier)
                         && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier));
                     if (pasteKey || shiftInsert) {
-                        if (!pasteClipboardUrlAsMarkdownLink())
-                            pasteClipboardAsPlainText();
+                        pasteClipboardAsPlainText();
                         event.accepted = true;
                         return;
                     }
@@ -1350,9 +1205,6 @@ ApplicationWindow {
                     if (returnKey && !commandModifier) {
                         smartReturn(event.modifiers & Qt.ShiftModifier);
                         event.accepted = true;
-                    } else if (!commandModifier && event.key === Qt.Key_Backspace
-                               && deleteParagraphBreakBehindCursor()) {
-                        event.accepted = true;
                     } else if (event.matches(StandardKey.MoveToNextChar)) {
                         moveCursorVisibly(1);
                         event.accepted = true;
@@ -1361,7 +1213,7 @@ ApplicationWindow {
                         event.accepted = true;
                     } else if (!commandModifier
                                && (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)
-                               && indentListItems(event.key === Qt.Key_Backtab
+                               && indentLines(event.key === Qt.Key_Backtab
                                                   || (event.modifiers & Qt.ShiftModifier))) {
                         event.accepted = true;
                     } else if (!commandModifier
@@ -1385,7 +1237,7 @@ ApplicationWindow {
                 Text {
                     anchors.left: parent.left
                     anchors.top: parent.top
-                    text: "# " + qsTr("Start writing")
+                    text: "% " + qsTr("Start writing")
                     visible: editor.length === 0 && !editor.activeFocus
                     color: win.mutedColor
                     font.family: editor.font.family
@@ -1472,25 +1324,47 @@ ApplicationWindow {
             }
         }
 
-        // Loaded the first time the preview shows, and kept, so switching back
-        // and forth is instant.
+        // The PDF down the right side, from the start.
         Loader {
-            id: previewLoader
-            objectName: "previewLoader"
-            property real startFraction: 0
-            anchors.fill: parent
-            anchors.leftMargin: win.treeOpen ? win.treeWidth : 0
-            anchors.topMargin: win.footerHeight
-            anchors.bottomMargin: win.contentBottomInset
-            active: false
-            visible: win.previewMode
-            source: "PreviewPane.qml"
+            id: pdfLoader
+            objectName: "pdfLoader"
+            anchors.top: parent.top
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: win.footerHeight
+            width: win.pdfWidth
+            active: win.pdfOpen
+            visible: win.pdfOpen
+            source: "PdfPane.qml"
             onLoaded: {
-                item.fontPixelSize = Qt.binding(function() { return win.editorFontPixelSize; });
-                item.pageColor = Qt.binding(function() { return win.pageColor; });
-                item.initialFraction = startFraction;
-                if (win.previewMode)
-                    item.giveFocus();
+                item.source = Qt.binding(function() { return backend.build.pdfUrl; });
+                item.revision = Qt.binding(function() { return backend.build.pdfRevision; });
+                item.buildState = Qt.binding(function() { return backend.build.state; });
+                item.errors = Qt.binding(function() { return backend.build.errors; });
+                item.hasFile = Qt.binding(function() { return win.currentFilePath().length > 0; });
+                item.textScale = Qt.binding(function() { return win.textScale; });
+                item.scrollFactor = Qt.binding(function() { return backend.touchpadScrollFactor; });
+                item.fontFamily = Qt.binding(function() { return backend.editorFont; });
+                item.pageColor = Qt.binding(function() { return win.panelColor; });
+                item.textColor = Qt.binding(function() { return win.textColor; });
+                item.mutedColor = Qt.binding(function() { return win.mutedColor; });
+                item.accentColor = Qt.binding(function() { return backend.themeAccent; });
+                item.errorColor = Qt.binding(function() { return backend.themePalette.red || "#e06c75"; });
+                item.borderColor = Qt.binding(function() { return Qt.alpha(win.textColor, 0.08); });
+                item.errorActivated.connect(win.showError);
+            }
+
+            // Drag the left edge to give the PDF more or less of the width.
+            MouseArea {
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                x: -3
+                width: 7
+                cursorShape: Qt.SizeHorCursor
+                onPositionChanged: function(mouse) {
+                    var x = mapToItem(null, mouse.x, 0).x - (win.treeOpen ? win.treeWidth : 0);
+                    win.pdfShare = Math.max(0.2, Math.min(0.8, 1 - x / win.contentAreaWidth));
+                }
             }
         }
 
@@ -1541,6 +1415,7 @@ ApplicationWindow {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.leftMargin: win.treeOpen ? win.treeWidth : 0
+            anchors.rightMargin: win.pdfWidth
             anchors.bottomMargin: win.footerHeight
             height: win.terminalHeight
             active: false
@@ -1661,15 +1536,15 @@ ApplicationWindow {
             }
 
             FooterIconButton {
-                objectName: "previewButton"
-                iconName: win.previewMode ? "edit" : "preview"
+                objectName: "pdfButton"
+                iconName: "preview"
                 size: win.scaledSize(16)
-                iconColor: win.previewMode ? win.textColor : win.mutedColor
-                opacity: win.previewMode ? 0.9 : 0.55
-                tooltip: win.previewMode ? qsTr("Edit") : qsTr("Preview")
+                iconColor: win.pdfOpen ? win.textColor : win.mutedColor
+                opacity: win.pdfOpen ? 0.9 : 0.55
+                tooltip: qsTr("PDF")
                 tooltipColor: win.panelColor
                 tooltipTextColor: win.textColor
-                onClicked: win.togglePreview()
+                onClicked: win.togglePdf()
             }
 
             Label {

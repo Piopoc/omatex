@@ -89,14 +89,15 @@ QByteArray portalPathBytes(const QString &path) {
     return bytes;
 }
 
-PortalFileFilter markdownFilter() {
-    return {PortalFilePicker::tr("Markdown files"),
-            {{0, QStringLiteral("*.md")}, {0, QStringLiteral("*.markdown")}}};
+PortalFileFilter latexFilter() {
+    return {PortalFilePicker::tr("LaTeX files"),
+            {{0, QStringLiteral("*.tex")}, {0, QStringLiteral("*.bib")},
+             {0, QStringLiteral("*.sty")}, {0, QStringLiteral("*.cls")}}};
 }
 
 PortalFileFilters documentFilters() {
     return {
-        markdownFilter(),
+        latexFilter(),
         {PortalFilePicker::tr("All files"), {{0, QStringLiteral("*")}}},
     };
 }
@@ -119,12 +120,12 @@ void PortalFilePicker::openFile(const QString &folder) {
     options.insert(QStringLiteral("multiple"), false);
     options.insert(QStringLiteral("current_folder"), portalPathBytes(existingFolderOrHome(folder)));
     options.insert(QStringLiteral("filters"), QVariant::fromValue(documentFilters()));
-    options.insert(QStringLiteral("current_filter"), QVariant::fromValue(markdownFilter()));
+    options.insert(QStringLiteral("current_filter"), QVariant::fromValue(latexFilter()));
     requestFile(QStringLiteral("OpenFile"), tr("Open File"), options, Action::Open);
 }
 
 void PortalFilePicker::saveFile(const QUrl &suggestedUrl) {
-    const QString fallbackName = tr("Untitled") + QStringLiteral(".md");
+    const QString fallbackName = tr("Untitled") + QStringLiteral(".tex");
     const QFileInfo target(suggestedUrl.isLocalFile()
                                ? suggestedUrl.toLocalFile()
                                : QDir::home().filePath(fallbackName));
@@ -137,7 +138,7 @@ void PortalFilePicker::saveFile(const QUrl &suggestedUrl) {
                    portalPathBytes(existingFolderOrHome(target.absolutePath())));
     options.insert(QStringLiteral("current_name"), fileName);
     options.insert(QStringLiteral("filters"), QVariant::fromValue(documentFilters()));
-    options.insert(QStringLiteral("current_filter"), QVariant::fromValue(markdownFilter()));
+    options.insert(QStringLiteral("current_filter"), QVariant::fromValue(latexFilter()));
     requestFile(QStringLiteral("SaveFile"), tr("Save File"), options, Action::Save);
 }
 

@@ -14,8 +14,9 @@
 #include <memory>
 
 #include "gitstatus.h"
+#include "latexbuild.h"
 
-class MarkdownHighlighter;
+class LatexHighlighter;
 class QFont;
 class QTextDocument;
 class QWindow;
@@ -54,6 +55,8 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap gitFiles READ gitFiles NOTIFY gitChanged)
     Q_PROPERTY(QVariantMap gitSummary READ gitSummary NOTIFY gitChanged)
     Q_PROPERTY(QObject *fileModel READ fileModel CONSTANT)
+    // Builds the PDF; see LatexBuild.
+    Q_PROPERTY(QObject *build READ build CONSTANT)
     // Where the terminal starts: the saved file's folder, or empty.
     Q_PROPERTY(QString terminalDirectory READ terminalDirectory NOTIFY fileUrlChanged)
     Q_PROPERTY(QString terminalFont READ terminalFont CONSTANT)
@@ -95,6 +98,7 @@ public:
     QVariantMap gitFiles() const { return m_gitFiles; }
     QVariantMap gitSummary() const;
     QObject *fileModel();
+    LatexBuild *build() { return &m_build; }
     QString terminalDirectory() const;
     QString terminalFont() const;
     // The commands the git panel offers for a state, best first, each
@@ -138,13 +142,6 @@ public:
     Q_INVOKABLE void decreaseTextSize();
     Q_INVOKABLE void resetTextSize();
     Q_INVOKABLE void holdAutoSave(bool held);
-    Q_INVOKABLE void printDocument();
-    Q_INVOKABLE void copyAsHtml();
-    // The preview page, and its body alone for refreshing a page already shown.
-    Q_INVOKABLE QString previewHtml(int fontPixelSize) const;
-    Q_INVOKABLE QString previewBody() const;
-    // Where a relative image in the document is found from.
-    Q_INVOKABLE QUrl previewBaseUrl() const;
     Q_INVOKABLE void cycleColumnWidth();
     // The slash commands: the built-in ones, then the user's own from
     // ~/.config/omatex/snippets.json, which replace any of the same trigger.
@@ -166,13 +163,12 @@ public:
     Q_INVOKABLE bool editorTextChanged();
     Q_INVOKABLE void setCaretPosition(int position);
     Q_INVOKABLE QString linkUrlAt(int position) const;
-    Q_INVOKABLE QVariantMap emphasisSpanAt(int position, const QString &marker) const;
     Q_INVOKABLE int cursorPositionStep(int position, int direction) const;
     Q_INVOKABLE void setSearchHighlight(const QString &query, int currentMatchStart);
     Q_INVOKABLE QVariantList searchMatches(const QString &query) const;
     Q_INVOKABLE void replaceRange(int start, int end, const QString &text);
     Q_INVOKABLE void replaceAll(const QString &query, const QString &replacement);
-    Q_INVOKABLE bool insideFence(int position) const;
+    Q_INVOKABLE bool insideVerbatim(int position) const;
     Q_INVOKABLE QVariantMap windowGeometry() const;
     Q_INVOKABLE void saveWindowGeometry(int x, int y, int width, int height, bool maximized);
     Q_INVOKABLE void documentFontChanged();
@@ -259,7 +255,7 @@ private:
     bool m_fileMissing = false;
     QPointer<QTextDocument> m_document;
     QPointer<QWindow> m_parentWindow;
-    QPointer<MarkdownHighlighter> m_highlighter;
+    QPointer<LatexHighlighter> m_highlighter;
     int m_caretPosition = 0;
     QString m_lastDocumentText;
     QByteArray m_lastKnownFileContents;
@@ -288,6 +284,7 @@ private:
     QPointer<QProcess> m_gitProcess;
     bool m_gitAgain = false;
     QFileSystemModel *m_fileModel = nullptr;
+    LatexBuild m_build;
     QString m_editorFont;
     QFileSystemWatcher m_themeWatcher;
     QTimer m_themeReloadTimer;

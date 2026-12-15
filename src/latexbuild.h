@@ -1,0 +1,78 @@
+#pragma once
+
+#include <QObject>
+#include <QPointer>
+#include <QTimer>
+#include <QUrl>
+#include <QVariantList>
+
+class QProcess;
+
+// Compiles the document's project with latexmk whenever it is saved, and
+// says where the PDF is and what went wrong. Auxiliary files go to a hidden
+// .omatex folder beside the main file; the PDF and its SyncTeX data land
+// next to it, as a command-line build would leave them.
+class LatexBuild : public QObject {
+    Q_OBJECT
+    // idle, running, succeeded, or failed (built with errors, or not at all).
+    Q_PROPERTY(QString state READ state NOTIFY stateChanged)
+    Q_PROPERTY(QUrl pdfUrl READ pdfUrl NOTIFY pdfChanged)
+    // Counts up each time the PDF is written again, so a view showing the
+    // same file knows to reload it.
+    Q_PROPERTY(int pdfRevision READ pdfRevision NOTIFY pdfChanged)
+    // {file, line, message} for each error in the last build.
+    Q_PROPERTY(QVariantList errors READ errors NOTIFY stateChanged)
+    Q_PROPERTY(QString mainFile READ mainFile NOTIFY mainFileChanged)
+    Q_PROPERTY(QString engine READ engine NOTIFY stateChanged)
+
+public:
+    explicit LatexBuild(QObject *parent = nullptr);
+    ~LatexBuild() override;
+
+    QString state() const { return m_state; }
+    QUrl pdfUrl() const;
+    int pdfRevision() const { return m_pdfRevision; }
+    QVariantList errors() const { return m_errors; }
+    QString mainFile() const { return m_mainFile; }
+    QString engine() const { return m_engine; }
+
+    // The file being edited; the project's main file is found from it.
+    // An empty path leaves nothing to build.
+    void setSourceFile(const QString &path);
+    // Builds after a short pause, so a burst of saves makes one build.
+    Q_INVOKABLE void request();
+    // Builds now, or right after the build already running.
+    Q_INVOKABLE void compile();
+
+    // The file to build: a "% !TEX root = …" line names it; a file with its
+    // own \documentclass is it; otherwise the .tex file in this folder or the
+    // one above that has a \documentclass, preferring one that includes this.
+    static QString findMainFile(const QString &path);
+    // pdflatex, xelatex or lualatex: a "% !TEX program = …" line picks it,
+    // and fontspec, unicode-math or polyglossia call for xelatex.
+    static QString engineFor(const QString &mainText);
+    static QStringList arguments(const QString &engine, const QString &mainFileName);
+    // The errors in a log written with -file-line-error, their files made
+    // absolute against the main file's folder.
+    static QVariantList parseErrors(const QString &log, const QString &directory);
+
+signals:
+    void stateChanged();
+    void pdfChanged();
+    void mainFileChanged();
+
+private:
+    void setState(const QString &state);
+    void finish(int exitCode, bool crashed);
+
+    QString m_sourceFile;
+    QString m_mainFile;
+    QString m_engine = QStringLiteral("pdflatex");
+    QString m_state = QStringLiteral("idle");
+    QVariantList m_errors;
+    int m_pdfRevision = 0;
+    qint64 m_startedAt = 0;
+    bool m_again = false;
+    QPointer<QProcess> m_process;
+    QTimer m_delay;
+};

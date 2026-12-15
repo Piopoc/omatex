@@ -23,9 +23,9 @@
 #include "cli.h"
 
 #include "backend.h"
-#include "markdownhighlighter.h"
+#include "latexbuild.h"
+#include "latexhighlighter.h"
 #include "gitstatus.h"
-#include "markdownrender.h"
 #include "portalfilepicker.h"
 #include "translator.h"
 
@@ -368,7 +368,7 @@ private slots:
     void searchIgnoresDiacriticsTheQueryLeavesOut() {
         using Matches = QList<int>;
         const auto find = [](const QString &text, const QString &query) {
-            return MarkdownHighlighter::findMatches(text, query);
+            return LatexHighlighter::findMatches(text, query);
         };
 
         // Plain letters find their accented forms, in either case.
@@ -408,7 +408,7 @@ private slots:
         for (int i = 0; i < 3000; ++i)
             lines << QStringLiteral("line %1 with **bold** and a [link](u)").arg(i);
         document.setPlainText(lines.join(QLatin1Char('\n')));
-        MarkdownHighlighter highlighter(&document);
+        LatexHighlighter highlighter(&document);
         document.documentLayout()->documentSize();
 
         const auto unlaidBlocks = [&document] {
@@ -438,11 +438,16 @@ private slots:
 
     void suggestsSafeNames() {
         QCOMPARE(Backend::suggestedFileName(QStringLiteral("My first draft\nBody")),
-                 QStringLiteral("My first draft.md"));
-        QCOMPARE(Backend::suggestedFileName(QStringLiteral("A/B")), QStringLiteral("A-B.md"));
-        QCOMPARE(Backend::suggestedFileName(QString()), QStringLiteral("Untitled.md"));
-        QCOMPARE(Backend::suggestedFileName(QStringLiteral("Already.md")),
-                 QStringLiteral("Already.md"));
+                 QStringLiteral("My first draft.tex"));
+        QCOMPARE(Backend::suggestedFileName(QStringLiteral("A/B")), QStringLiteral("A-B.tex"));
+        QCOMPARE(Backend::suggestedFileName(QString()), QStringLiteral("Untitled.tex"));
+        // A LaTeX document is named by its title, not its \documentclass line.
+        QCOMPARE(Backend::suggestedFileName(QStringLiteral("\\documentclass{article}\n\\title{On Rings}")),
+                 QStringLiteral("On Rings.tex"));
+        QCOMPARE(Backend::suggestedFileName(QStringLiteral("\\documentclass{article}")),
+                 QStringLiteral("Untitled.tex"));
+        QCOMPARE(Backend::suggestedFileName(QStringLiteral("Already.tex")),
+                 QStringLiteral("Already.tex"));
     }
 
     void answersHelpBeforeOpeningAWindow() {
@@ -515,73 +520,6 @@ private slots:
         QSettings().setValue(QStringLiteral("editor/font"), QStringLiteral("No Such Font"));
         QCOMPARE(Backend().editorFont(), Backend::defaultEditorFont());
         QSettings().remove(QStringLiteral("editor/font"));
-    }
-
-    void findsMathOutsideCode() {
-        const auto spans = [](const QString &text) {
-            QStringList found;
-            for (const auto &span : MarkdownHighlighter::mathSpans(
-                     text, MarkdownHighlighter::codeSpans(text)))
-                found << text.mid(span.start, span.length);
-            return found;
-        };
-        QCOMPARE(spans(QStringLiteral("so $a_1 + b$ and $$x^2$$ end")),
-                 QStringList({QStringLiteral("$a_1 + b$"), QStringLiteral("$$x^2$$")}));
-        // Money, escaped dollars, a dollar beside a space, and code are not math.
-        QVERIFY(spans(QStringLiteral("costs $5 and $6 today")).isEmpty());
-        QVERIFY(spans(QStringLiteral(R"(\$x\$)")).isEmpty());
-        QVERIFY(spans(QStringLiteral("a $ b $ c")).isEmpty());
-        QVERIFY(spans(QStringLiteral("`$x$`")).isEmpty());
-
-        // An underscore or star inside math is TeX, not emphasis.
-        QVERIFY(MarkdownHighlighter::inlineMarkup(QStringLiteral("$a_1 + b_1$")).isEmpty());
-        QVERIFY(MarkdownHighlighter::inlineMarkup(QStringLiteral("$a * b * c$")).isEmpty());
-        QCOMPARE(MarkdownHighlighter::inlineMarkup(QStringLiteral("$x$ and *word*")).size(), 1);
-
-        QVERIFY(MarkdownHighlighter::isMathFence(QStringLiteral("  $$ ")));
-        QVERIFY(!MarkdownHighlighter::isMathFence(QStringLiteral("$$x$$")));
-    }
-
-    void highlightsDisplayMathBlocks() {
-        QTextDocument document;
-        document.setPlainText(QStringLiteral("text\n$$\na_1 * b\n$$\n*after*"));
-        MarkdownHighlighter highlighter(&document);
-        highlighter.setTheme(true, "#101010", "#eeeeee", "#5584aa", "#23372b", "#ff8fa3");
-        QCOMPARE(document.findBlockByNumber(1).userState(), int(MarkdownHighlighter::InsideMath));
-        QCOMPARE(document.findBlockByNumber(2).userState(), int(MarkdownHighlighter::InsideMath));
-        QCOMPARE(document.findBlockByNumber(3).userState(), int(MarkdownHighlighter::Prose));
-        const auto colourAt = [&document](int block) {
-            const QTextLayout *layout = document.findBlockByNumber(block).layout();
-            for (const QTextLayout::FormatRange &range : layout->formats()) {
-                if (range.start == 0)
-                    return range.format.foreground().color().name();
-            }
-            return QString();
-        };
-        QCOMPARE(colourAt(2), QStringLiteral("#ff8fa3"));
-    }
-
-    void rendersMarkdownAndMathAsHtml() {
-        const QString body = MarkdownRender::bodyHtml(
-            QStringLiteral("# Title\n\nInline $a_1$ and\n\n$$\\frac{1}{2}$$\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"));
-        QVERIFY(body.contains(QStringLiteral("<h1>Title</h1>")));
-        QVERIFY(body.contains(QStringLiteral("<x-equation>a_1</x-equation>")));
-        QVERIFY(body.contains(QStringLiteral("<x-equation type=\"display\">\\frac{1}{2}</x-equation>")));
-        QVERIFY(body.contains(QStringLiteral("<table>")));
-
-        // Raw HTML in a document is shown, not run.
-        QVERIFY(!MarkdownRender::bodyHtml(QStringLiteral("<script>alert(1)</script>"))
-                     .contains(QStringLiteral("<script>")));
-
-        MarkdownRender::Style style;
-        style.fontFamily = QStringLiteral("Evil\"; } body { x");
-        style.background = QStringLiteral("not a colour");
-        style.columnChars = 0;
-        const QString page = MarkdownRender::page(body, style, QString());
-        QVERIFY(page.contains(QStringLiteral("font-family: \"Evil  body  x\"")));
-        QVERIFY(page.contains(QStringLiteral("background: #101010")));
-        QVERIFY(page.contains(QStringLiteral("max-width: none")));
-        QVERIFY(!page.contains(QStringLiteral("MathJax =")));
     }
 
     void readsGitStatus() {
@@ -701,6 +639,139 @@ private slots:
         QVERIFY(Backend::terminalColorScheme(QStringLiteral("[main]\nfont=x\n")).isEmpty());
     }
 
+    void tokenizesLatex() {
+        using K = LatexHighlighter::Kind;
+        int state = LatexHighlighter::Text;
+        const QString line = QStringLiteral("\\section{Intro} text $x^2$ % note");
+        const auto tokens = LatexHighlighter::tokens(line, state);
+        QCOMPARE(state, int(LatexHighlighter::Text));
+        const auto has = [&tokens](K kind, int start, int length) {
+            return tokens.contains(LatexHighlighter::Token{kind, start, length});
+        };
+        QVERIFY(has(K::Command, 0, 8));
+        QVERIFY(has(K::Heading, 9, 5));
+        QVERIFY(has(K::MathDelimiter, 21, 1));
+        QVERIFY(has(K::Math, 22, 3));
+        QVERIFY(has(K::Comment, 27, 6));
+
+        // An escaped percent is text, not a comment.
+        state = LatexHighlighter::Text;
+        const auto escaped = LatexHighlighter::tokens(QStringLiteral("50\\% off"), state);
+        QVERIFY(std::none_of(escaped.cbegin(), escaped.cend(),
+                             [](const auto &token) { return token.kind == K::Comment; }));
+    }
+
+    void carriesMathAndVerbatimAcrossLines() {
+        using K = LatexHighlighter::Kind;
+        int state = LatexHighlighter::Text;
+        LatexHighlighter::tokens(QStringLiteral("\\begin{align}"), state);
+        QCOMPARE(state, LatexHighlighter::MathEnvironment
+                            + int(LatexHighlighter::mathEnvironments().indexOf(QStringLiteral("align"))));
+        const auto inside = LatexHighlighter::tokens(QStringLiteral("a &= b \\\\"), state);
+        QCOMPARE(inside.first(), (LatexHighlighter::Token{K::Math, 0, 9}));
+        LatexHighlighter::tokens(QStringLiteral("\\end{align}"), state);
+        QCOMPARE(state, int(LatexHighlighter::Text));
+
+        LatexHighlighter::tokens(QStringLiteral("\\["), state);
+        QCOMPARE(state, int(LatexHighlighter::BracketMath));
+        LatexHighlighter::tokens(QStringLiteral("x \\]"), state);
+        QCOMPARE(state, int(LatexHighlighter::Text));
+
+        LatexHighlighter::tokens(QStringLiteral("\\begin{verbatim}"), state);
+        QVERIFY(LatexHighlighter::isVerbatim(state));
+        const auto literal = LatexHighlighter::tokens(QStringLiteral("$ not math % nor comment"), state);
+        QCOMPARE(literal.size(), 1);
+        QCOMPARE(literal.first().kind, K::Verbatim);
+        LatexHighlighter::tokens(QStringLiteral("\\end{verbatim}"), state);
+        QCOMPARE(state, int(LatexHighlighter::Text));
+
+        // A blank line ends a paragraph and any inline math left open.
+        LatexHighlighter::tokens(QStringLiteral("open $x"), state);
+        QCOMPARE(state, int(LatexHighlighter::InlineMath));
+        LatexHighlighter::tokens(QString(), state);
+        QCOMPARE(state, int(LatexHighlighter::Text));
+    }
+
+    void findsUrlsInLatex() {
+        const QString text = QStringLiteral("see \\href{https://a.b}{here} and \\url{http://c.d}");
+        QCOMPARE(LatexHighlighter::urlAt(text, 6), QStringLiteral("https://a.b"));
+        QCOMPARE(LatexHighlighter::urlAt(text, 25), QStringLiteral("https://a.b"));
+        QCOMPARE(LatexHighlighter::urlAt(text, 40), QStringLiteral("http://c.d"));
+        QVERIFY(LatexHighlighter::urlAt(text, 1).isEmpty());
+    }
+
+    void findsTheMainFile() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir(dir.path()).mkdir(QStringLiteral("chapters"));
+        writeFile(dir.filePath(QStringLiteral("thesis.tex")),
+                  "\\documentclass{book}\n\\begin{document}\n\\include{chapters/one}\n\\end{document}\n");
+        writeFile(dir.filePath(QStringLiteral("notes.tex")), "% \\documentclass{article}\nnotes\n");
+        writeFile(dir.filePath(QStringLiteral("chapters/one.tex")), "\\chapter{One}\n");
+        writeFile(dir.filePath(QStringLiteral("chapters/two.tex")), "% !TEX root = ../thesis.tex\n");
+
+        const QString thesis = QDir::cleanPath(dir.filePath(QStringLiteral("thesis.tex")));
+        QCOMPARE(LatexBuild::findMainFile(thesis), thesis);
+        QCOMPARE(LatexBuild::findMainFile(dir.filePath(QStringLiteral("chapters/one.tex"))), thesis);
+        QCOMPARE(LatexBuild::findMainFile(dir.filePath(QStringLiteral("chapters/two.tex"))), thesis);
+        // A commented-out \documentclass makes no main file of its own.
+        QCOMPARE(LatexBuild::findMainFile(dir.filePath(QStringLiteral("notes.tex"))), thesis);
+    }
+
+    void picksTheEngine() {
+        QCOMPARE(LatexBuild::engineFor(QStringLiteral("\\documentclass{article}")), QStringLiteral("pdflatex"));
+        QCOMPARE(LatexBuild::engineFor(QStringLiteral("\\usepackage{fontspec}")), QStringLiteral("xelatex"));
+        QCOMPARE(LatexBuild::engineFor(QStringLiteral("\\usepackage[math-style=ISO]{unicode-math}")),
+                 QStringLiteral("xelatex"));
+        QCOMPARE(LatexBuild::engineFor(QStringLiteral("%\\usepackage{fontspec}")), QStringLiteral("pdflatex"));
+        QCOMPARE(LatexBuild::engineFor(QStringLiteral("% !TEX program = lualatex\n\\usepackage{fontspec}")),
+                 QStringLiteral("lualatex"));
+        QVERIFY(LatexBuild::arguments(QStringLiteral("xelatex"), QStringLiteral("a.tex")).contains(QStringLiteral("-pdfxe")));
+        QCOMPARE(LatexBuild::arguments(QStringLiteral("pdflatex"), QStringLiteral("a.tex")).last(), QStringLiteral("a.tex"));
+    }
+
+    void readsErrorsFromTheLog() {
+        const QString log = QStringLiteral(
+            "(./main.tex\n"
+            "./chap/one.tex:1: Undefined control sequence.\n"
+            "l.1 Capitolo uno \\undefinedcmd\n"
+            "./main.tex:12: Missing $ inserted.\n"
+            "./chap/one.tex:1: Undefined control sequence.\n");
+        const QVariantList errors = LatexBuild::parseErrors(log, QStringLiteral("/proj"));
+        QCOMPARE(errors.size(), 2);
+        const QVariantMap first = errors.first().toMap();
+        QCOMPARE(first.value(QStringLiteral("file")).toString(), QStringLiteral("/proj/chap/one.tex"));
+        QCOMPARE(first.value(QStringLiteral("line")).toInt(), 1);
+        QCOMPARE(first.value(QStringLiteral("message")).toString(), QStringLiteral("Undefined control sequence."));
+        QCOMPARE(errors.last().toMap().value(QStringLiteral("line")).toInt(), 12);
+    }
+
+    void compilesAProject() {
+        if (QStandardPaths::findExecutable(QStringLiteral("latexmk")).isEmpty())
+            QSKIP("latexmk is not installed");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        writeFile(dir.filePath(QStringLiteral("main.tex")),
+                  "\\documentclass{article}\n\\begin{document}\nHello $x^2$.\n\\end{document}\n");
+        LatexBuild build;
+        QSignalSpy pdf(&build, &LatexBuild::pdfChanged);
+        build.setSourceFile(dir.filePath(QStringLiteral("main.tex")));
+        build.compile();
+        QCOMPARE(build.state(), QStringLiteral("running"));
+        QTRY_COMPARE_WITH_TIMEOUT(build.state(), QStringLiteral("succeeded"), 60000);
+        QVERIFY(build.errors().isEmpty());
+        QVERIFY(QFileInfo::exists(dir.filePath(QStringLiteral("main.pdf"))));
+        QVERIFY(QFileInfo::exists(dir.filePath(QStringLiteral(".omatex/main.log"))));
+        QCOMPARE(build.pdfUrl(), QUrl::fromLocalFile(dir.filePath(QStringLiteral("main.pdf"))));
+        QVERIFY(build.pdfRevision() > 0);
+
+        writeFile(dir.filePath(QStringLiteral("main.tex")),
+                  "\\documentclass{article}\n\\begin{document}\n\\nosuchcommand\n\\end{document}\n");
+        build.compile();
+        QTRY_COMPARE_WITH_TIMEOUT(build.state(), QStringLiteral("failed"), 60000);
+        QCOMPARE(build.errors().first().toMap().value(QStringLiteral("line")).toInt(), 3);
+    }
+
     void readsSnippets() {
         const QVariantList snippets = Backend::parseSnippets(R"([
             {"trigger": "sig", "body": "Regards,\n{{cursor}}"},
@@ -732,7 +803,7 @@ private slots:
         };
         QCOMPARE(bodyOf(QStringLiteral("frac")), QStringLiteral("mine"));
         QCOMPARE(bodyOf(QStringLiteral("zz")), QStringLiteral("new"));
-        QCOMPARE(bodyOf(QStringLiteral("eq")), QStringLiteral("$$\n{{cursor}}\n$$"));
+        QCOMPARE(bodyOf(QStringLiteral("eq")), QStringLiteral("\\begin{equation}\n  {{cursor}}\n\\end{equation}"));
     }
 
     void cyclesColumnWidth() {
@@ -767,19 +838,6 @@ private slots:
         QSettings().remove(key);
     }
 
-    void findsStrikethroughOutsideCode() {
-        const auto markup = MarkdownHighlighter::inlineMarkup(QStringLiteral("a ~~gone~~ b"));
-        QCOMPARE(markup.size(), 1);
-        QCOMPARE(markup.at(0).kind, MarkdownHighlighter::InlineKind::Strikethrough);
-        QCOMPARE(markup.at(0).content.start, 4);
-        QCOMPARE(markup.at(0).content.length, 4);
-
-        // Tildes in code, beside space, or in longer runs stay literal.
-        QVERIFY(MarkdownHighlighter::inlineMarkup(QStringLiteral("`~~x~~`")).isEmpty());
-        QVERIFY(MarkdownHighlighter::inlineMarkup(QStringLiteral("a ~~ b ~~ c")).isEmpty());
-        QVERIFY(MarkdownHighlighter::inlineMarkup(QStringLiteral("~~~x~~~")).isEmpty());
-    }
-
     void undoesAnEditInOneStep() {
         const QString mainQmlPath = QFINDTESTDATA("../src/Main.qml");
         QVERIFY(!mainQmlPath.isEmpty());
@@ -796,8 +854,8 @@ private slots:
 
         editor->setProperty("text", QStringLiteral("hello world"));
         QMetaObject::invokeMethod(editor, "select", Q_ARG(int, 0), Q_ARG(int, 5));
-        QMetaObject::invokeMethod(editor, "wrapSelection", Q_ARG(QVariant, QStringLiteral("**")));
-        QCOMPARE(editor->property("text").toString(), QStringLiteral("**hello** world"));
+        QMetaObject::invokeMethod(editor, "wrapCommand", Q_ARG(QVariant, QStringLiteral("textbf")));
+        QCOMPARE(editor->property("text").toString(), QStringLiteral("\\textbf{hello} world"));
         QMetaObject::invokeMethod(editor, "undo");
         QCOMPARE(editor->property("text").toString(), QStringLiteral("hello world"));
     }
@@ -1132,48 +1190,10 @@ private slots:
         QVERIFY(matchBackground(0) != matchBackground(2));
     }
 
-    void preservesFormattingUnderSearchHighlight() {
-        const auto formatsWithSearch = [](const QString &text, const QString &query) {
-            QTextDocument document;
-            document.setPlainText(text);
-            MarkdownHighlighter highlighter(&document);
-            highlighter.setTheme(true, "#101010", "#eeeeee", "#5584aa", "#23372b");
-            highlighter.setSearch(query, 0);
-            QList<QTextCharFormat> formats(text.length());
-            for (const auto &range : document.firstBlock().layout()->formats()) {
-                for (int i = range.start; i < range.start + range.length; ++i)
-                    formats[i] = range.format;
-            }
-            return formats;
-        };
-
-        // Starting a match on a hidden marker must not make the matched word
-        // inherit the 1pt hidden-marker format.
-        const auto boldFormats = formatsWithSearch(QStringLiteral("**bold**"), QStringLiteral("**bold**"));
-        QCOMPARE(boldFormats.at(0).fontPointSize(), 1.0);
-        QCOMPARE(boldFormats.at(2).fontWeight(), int(QFont::Bold));
-        QVERIFY(boldFormats.at(2).fontPointSize() != 1.0);
-        QVERIFY(boldFormats.at(2).hasProperty(QTextFormat::BackgroundBrush));
-
-        // Crossing a heading marker boundary keeps the heading bold.
-        const auto headingFormats = formatsWithSearch(QStringLiteral("# Heading"), QStringLiteral("# He"));
-        QVERIFY(headingFormats.at(0).fontWeight() != QFont::Bold);
-        QCOMPARE(headingFormats.at(2).fontWeight(), int(QFont::Bold));
-        QVERIFY(headingFormats.at(2).hasProperty(QTextFormat::BackgroundBrush));
-
-        // Crossing from plain text into italic keeps the italic style and
-        // leaves the hidden marker hidden.
-        const auto mixedFormats = formatsWithSearch(QStringLiteral("a *it*"), QStringLiteral("a *it"));
-        QCOMPARE(mixedFormats.at(2).fontPointSize(), 1.0);
-        QVERIFY(mixedFormats.at(3).fontItalic());
-        QVERIFY(mixedFormats.at(3).hasProperty(QTextFormat::BackgroundBrush));
-    }
-
     void handlesDetachedDocumentInHighlighter() {
         QTextDocument document;
-        MarkdownHighlighter highlighter(&document);
+        LatexHighlighter highlighter(&document);
         highlighter.setDocument(nullptr);
-        highlighter.setCaret(5);
         highlighter.setSearch(QStringLiteral("test"), 0);
     }
 
@@ -1424,283 +1444,6 @@ private slots:
         QTRY_VERIFY(!picker->property("visible").toBool());
     }
 
-    void breaksLinesAfterInlineBackticks() {
-        const QString mainQmlPath = QFINDTESTDATA("../src/Main.qml");
-        QVERIFY(!mainQmlPath.isEmpty());
-
-        Backend backend;
-        QQmlEngine engine;
-        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
-        QQmlComponent component(&engine, QUrl::fromLocalFile(mainQmlPath));
-        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-        QScopedPointer<QObject> object(component.create());
-        auto *window = qobject_cast<QQuickWindow *>(object.data());
-        QVERIFY(window);
-        window->show();
-        QVERIFY(QTest::qWaitForWindowExposed(window));
-        QObject *editor = window->findChild<QObject *>(QStringLiteral("sourceEditor"));
-        QVERIFY(editor);
-
-        // Backticks that open no fence leave the paragraphs below as prose.
-        const QString text = QStringLiteral("```x``` inline\n\npara");
-        editor->setProperty("text", text);
-        QMetaObject::invokeMethod(editor, "forceActiveFocus");
-        editor->setProperty("cursorPosition", text.length());
-        QTest::keyClick(window, Qt::Key_Return);
-        QCOMPARE(editor->property("text").toString(), text + QStringLiteral("\n\n"));
-
-        // Before a closing fence the caret is still in the code; before an
-        // opening one it is not yet.
-        editor->setProperty("text", QStringLiteral("```\ncode\n```"));
-        editor->setProperty("cursorPosition", 9);
-        QTest::keyClick(window, Qt::Key_Return);
-        QCOMPARE(editor->property("text").toString(), QStringLiteral("```\ncode\n\n```"));
-        editor->setProperty("text", QStringLiteral("para\n```\ncode\n```"));
-        editor->setProperty("cursorPosition", 5);
-        QTest::keyClick(window, Qt::Key_Return);
-        QCOMPARE(editor->property("text").toString(),
-                 QStringLiteral("para\n\n\n```\ncode\n```"));
-
-        // Tilde fences hold code the same way.
-        editor->setProperty("text", QStringLiteral("~~~\ncode"));
-        editor->setProperty("cursorPosition", 8);
-        QTest::keyClick(window, Qt::Key_Return);
-        QCOMPARE(editor->property("text").toString(), QStringLiteral("~~~\ncode\n"));
-    }
-
-    void togglesEmphasisAtTheCaret() {
-        const QString mainQmlPath = QFINDTESTDATA("../src/Main.qml");
-        QVERIFY(!mainQmlPath.isEmpty());
-
-        Backend backend;
-        QQmlEngine engine;
-        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
-        QQmlComponent component(&engine, QUrl::fromLocalFile(mainQmlPath));
-        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-        QScopedPointer<QObject> object(component.create());
-        auto *window = qobject_cast<QQuickWindow *>(object.data());
-        QVERIFY(window);
-        window->show();
-        QVERIFY(QTest::qWaitForWindowExposed(window));
-        QObject *editor = window->findChild<QObject *>(QStringLiteral("sourceEditor"));
-        QVERIFY(editor);
-        QMetaObject::invokeMethod(editor, "forceActiveFocus");
-
-        const auto type = [window](const QString &keys) {
-            for (const QChar key : keys)
-                QTest::keyClick(window, key.toLatin1());
-        };
-        const auto bold = [window] { QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier); };
-        const auto text = [editor] { return editor->property("text").toString(); };
-
-        // Ctrl+B, type, Ctrl+B ends the bold instead of stacking markers.
-        editor->setProperty("text", QStringLiteral("a "));
-        editor->setProperty("cursorPosition", 2);
-        bold();
-        type(QStringLiteral("hi"));
-        bold();
-        type(QStringLiteral(" more"));
-        QCOMPARE(text(), QStringLiteral("a **hi** more"));
-
-        // Just past the closing marker, Ctrl+B steps back into the bold.
-        editor->setProperty("text", QStringLiteral("a **hi**"));
-        editor->setProperty("cursorPosition", 8);
-        bold();
-        type(QStringLiteral("!"));
-        QCOMPARE(text(), QStringLiteral("a **hi!**"));
-
-        // Inside the bold, Ctrl+B takes it off and keeps the caret in place.
-        editor->setProperty("text", QStringLiteral("a **hello** b"));
-        editor->setProperty("cursorPosition", 6);
-        bold();
-        QCOMPARE(text(), QStringLiteral("a hello b"));
-        QCOMPARE(editor->property("cursorPosition").toInt(), 4);
-
-        // At the end of bold italic text, Ctrl+B steps out rather than unbolding.
-        editor->setProperty("text", QStringLiteral("***hello***"));
-        editor->setProperty("cursorPosition", 8);
-        bold();
-        QCOMPARE(text(), QStringLiteral("***hello***"));
-        QCOMPARE(editor->property("cursorPosition").toInt(), 11);
-
-        // Through several layers of nesting too.
-        editor->setProperty("text", QStringLiteral("**~~*hello*~~**"));
-        editor->setProperty("cursorPosition", 10);
-        bold();
-        QCOMPARE(text(), QStringLiteral("**~~*hello*~~**"));
-        QCOMPARE(editor->property("cursorPosition").toInt(), 15);
-
-        // A literal underscore at the end is text, not a closing marker.
-        editor->setProperty("text", QStringLiteral("**value_**"));
-        editor->setProperty("cursorPosition", 7);
-        bold();
-        QCOMPARE(text(), QStringLiteral("value_"));
-
-        // Italic works the same way.
-        editor->setProperty("text", QStringLiteral("a "));
-        editor->setProperty("cursorPosition", 2);
-        QTest::keyClick(window, Qt::Key_I, Qt::ControlModifier);
-        type(QStringLiteral("hi"));
-        QTest::keyClick(window, Qt::Key_I, Qt::ControlModifier);
-        type(QStringLiteral(" x"));
-        QCOMPARE(text(), QStringLiteral("a *hi* x"));
-    }
-
-    void togglesEmphasisMarkers() {
-        const QString mainQmlPath = QFINDTESTDATA("../src/Main.qml");
-        QVERIFY(!mainQmlPath.isEmpty());
-
-        Backend backend;
-        QQmlEngine engine;
-        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
-        QQmlComponent component(&engine, QUrl::fromLocalFile(mainQmlPath));
-        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-        QScopedPointer<QObject> window(component.create());
-        QVERIFY2(window, qPrintable(component.errorString()));
-        QObject *editor = window->findChild<QObject *>(QStringLiteral("sourceEditor"));
-        QVERIFY(editor);
-
-        // Sets the text, selects [from, to), toggles, and returns the text.
-        const auto toggle = [editor](const QString &text, int from, int to,
-                                     const QString &marker) {
-            editor->setProperty("text", text);
-            QMetaObject::invokeMethod(editor, "select", Q_ARG(int, from), Q_ARG(int, to));
-            QMetaObject::invokeMethod(editor, "wrapSelection", Q_ARG(QVariant, marker));
-            return editor->property("text").toString();
-        };
-        const QString bold = QStringLiteral("**");
-        const QString italic = QStringLiteral("*");
-
-        QCOMPARE(toggle(QStringLiteral("a word b"), 2, 6, bold), QStringLiteral("a **word** b"));
-        // Off again, whether the markers sit outside the selection or in it.
-        QCOMPARE(toggle(QStringLiteral("a **word** b"), 4, 8, bold), QStringLiteral("a word b"));
-        QCOMPARE(toggle(QStringLiteral("a **word** b"), 2, 10, bold), QStringLiteral("a word b"));
-        QCOMPARE(toggle(QStringLiteral("a ~~word~~ b"), 4, 8, QStringLiteral("~~")),
-                 QStringLiteral("a word b"));
-        // An empty pair goes away too.
-        QCOMPARE(toggle(QStringLiteral("Hello****."), 7, 7, bold), QStringLiteral("Hello."));
-
-        // The "*" of bold is not italic, and "***" holds both.
-        QCOMPARE(toggle(QStringLiteral("**word**"), 2, 6, italic), QStringLiteral("***word***"));
-        QCOMPARE(toggle(QStringLiteral("***word***"), 3, 7, italic), QStringLiteral("**word**"));
-        QCOMPARE(toggle(QStringLiteral("***word***"), 3, 7, bold), QStringLiteral("*word*"));
-        // Selecting part of bold's markers adds italic rather than removing bold.
-        QCOMPARE(toggle(QStringLiteral("**word**"), 1, 7, italic), QStringLiteral("***word***"));
-
-        // Separate spans are wrapped, not broken apart.
-        QCOMPARE(toggle(QStringLiteral("**a** and **b**"), 0, 15, bold),
-                 QStringLiteral("****a** and **b****"));
-        // Other emphasis nested inside does not stop italic from coming off.
-        QCOMPARE(toggle(QStringLiteral("*a **b** c*"), 1, 10, italic),
-                 QStringLiteral("a **b** c"));
-    }
-
-    void findsInlineMarkdownRanges() {
-        const auto markup = MarkdownHighlighter::inlineMarkup(
-            QStringLiteral("**bold** and *italic* and [site](https://example.com)"));
-        QCOMPARE(markup.size(), 3);
-        QCOMPARE(markup.at(0).content.start, 2);
-        QCOMPARE(markup.at(0).content.length, 4);
-        QCOMPARE(markup.at(2).content.length, 4);
-        QCOMPARE(markup.at(2).markers[0].length, 1);
-    }
-
-    void findsLinkUrlAtPosition() {
-        const QString text = QStringLiteral("Read [site](https://example.com/docs) now");
-        const int linkStart = text.indexOf(QStringLiteral("site"));
-
-        QCOMPARE(MarkdownHighlighter::linkUrlAt(text, linkStart),
-                 QStringLiteral("https://example.com/docs"));
-        QCOMPARE(MarkdownHighlighter::linkUrlAt(text, linkStart + 3),
-                 QStringLiteral("https://example.com/docs"));
-        QVERIFY(MarkdownHighlighter::linkUrlAt(text, linkStart - 1).isEmpty());
-        QVERIFY(MarkdownHighlighter::linkUrlAt(text, text.indexOf(QStringLiteral("https"))).isEmpty());
-
-        // Escaped punctuation, as the editor writes for parentheses, reads as itself.
-        const QString escaped = QStringLiteral(R"([wiki](https://example.com/a\(b\)))");
-        QCOMPARE(MarkdownHighlighter::linkUrlAt(escaped, 1),
-                 QStringLiteral("https://example.com/a(b)"));
-    }
-
-    void showsLinkUrlOnlyOverTheLinkText() {
-        // Probing a character past the end of the text warns from QTextCursor.
-        QTest::failOnWarning(QRegularExpression(QStringLiteral("out of range")));
-        const QString mainQmlPath = QFINDTESTDATA("../src/Main.qml");
-        QVERIFY(!mainQmlPath.isEmpty());
-
-        Backend backend;
-        QQmlEngine engine;
-        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
-        QQmlComponent component(&engine, QUrl::fromLocalFile(mainQmlPath));
-        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-        QScopedPointer<QObject> object(component.create());
-        auto *window = qobject_cast<QQuickWindow *>(object.data());
-        QVERIFY(window);
-        window->show();
-        QVERIFY(QTest::qWaitForWindowExposed(window));
-
-        QObject *editor = window->findChild<QObject *>(QStringLiteral("sourceEditor"));
-        QVERIFY(editor);
-        editor->setProperty("text", QStringLiteral("see [label](https://example.com)\nplain"));
-
-        const auto urlUnder = [editor](qreal x, qreal y) {
-            QVariant url;
-            QMetaObject::invokeMethod(editor, "linkUrlUnder", Q_RETURN_ARG(QVariant, url),
-                                      Q_ARG(QVariant, x), Q_ARG(QVariant, y));
-            return url.toString();
-        };
-        const auto boxAt = [editor](int position) {
-            QRectF box;
-            QMetaObject::invokeMethod(editor, "positionToRectangle", Q_RETURN_ARG(QRectF, box),
-                                      Q_ARG(int, position));
-            return box;
-        };
-
-        // Over the label (the hidden "[" is index 4), in the right half of a
-        // character too.
-        const QRectF first = boxAt(5);
-        const QRectF second = boxAt(6);
-        const qreal middleY = first.y() + first.height() / 2;
-        QCOMPARE(urlUnder(first.x() + 1, middleY), QStringLiteral("https://example.com"));
-        QCOMPARE(urlUnder(second.x() - 1, middleY), QStringLiteral("https://example.com"));
-        // Over the plain word before it.
-        QCOMPARE(urlUnder(boxAt(0).x() + 1, middleY), QString());
-        // Past the end of the line the link ends.
-        QCOMPARE(urlUnder(editor->property("width").toReal() - 2, middleY), QString());
-        // The right half of the label's last character still counts, though
-        // the nearest caret position is past the label.
-        QCOMPARE(urlUnder(boxAt(10).x() - 1, middleY), QStringLiteral("https://example.com"));
-
-        // Below a last line that is a link, positionAt() snaps up onto it.
-        editor->setProperty("text", QStringLiteral("[label](https://example.com)"));
-        const QRectF only = boxAt(1);
-        QCOMPARE(urlUnder(only.x() + 1, only.y() + only.height() / 2),
-                 QStringLiteral("https://example.com"));
-        QCOMPARE(urlUnder(only.x() + 1, only.y() + only.height() * 3), QString());
-
-        // A wide character counts across its whole width.
-        editor->setProperty("text", QStringLiteral("[\u5bbd](https://example.com)"));
-        const QRectF wide = boxAt(1);
-        const qreal wideRight = boxAt(2).x();
-        QVERIFY(wideRight - wide.x() > editor->property("font").value<QFont>().pixelSize() * 0.7);
-        QCOMPARE(urlUnder(wideRight - 1, wide.y() + wide.height() / 2),
-                 QStringLiteral("https://example.com"));
-
-        // A right-to-left label runs the other way across the screen.
-        editor->setProperty("text", QStringLiteral("[\u05e9\u05dc\u05d5\u05dd](https://example.org)"));
-        const QRectF rtlFirst = boxAt(1);
-        const QRectF rtlSecond = boxAt(2);
-        QVERIFY(rtlSecond.x() < rtlFirst.x());
-        const qreal rtlY = rtlFirst.y() + rtlFirst.height() / 2;
-        QCOMPARE(urlUnder((rtlFirst.x() + rtlSecond.x()) / 2, rtlY),
-                 QStringLiteral("https://example.org"));
-        QCOMPARE(urlUnder(rtlFirst.x() - 1, rtlY), QStringLiteral("https://example.org"));
-
-        // Link-like text inside fenced code is not a link.
-        editor->setProperty("text", QStringLiteral("```\n[label](https://example.com)\n```"));
-        QCOMPARE(backend.linkUrlAt(5), QString());
-    }
-
     void showsLinkTooltipUrlAsPlainText() {
         const QString mainQmlPath = QFINDTESTDATA("../src/Main.qml");
         QVERIFY(!mainQmlPath.isEmpty());
@@ -1724,293 +1467,6 @@ private slots:
         tooltipText->setProperty("text", destination);
         QCOMPARE(tooltipText->property("text").toString(), destination);
         QCOMPARE(tooltipText->property("textFormat").toInt(), int(Qt::PlainText));
-    }
-
-    void leavesInlineCodeLiteral() {
-        QVERIFY(MarkdownHighlighter::inlineMarkup(
-                    QStringLiteral("see `default_line_height` and `file_name`")).isEmpty());
-        QVERIFY(MarkdownHighlighter::inlineMarkup(
-                    QStringLiteral("a_b `c_d`")).isEmpty());
-        // Word-boundary underscores inside a code span are still literal.
-        QVERIFY(MarkdownHighlighter::inlineMarkup(QStringLiteral("`_private_`")).isEmpty());
-        QVERIFY(MarkdownHighlighter::inlineMarkup(QStringLiteral("`a * b * c`")).isEmpty());
-        QVERIFY(MarkdownHighlighter::inlineMarkup(
-                    QStringLiteral("`[not](a link)`")).isEmpty());
-
-        // Emphasis that merely wraps a code span still applies.
-        const auto wrapping = MarkdownHighlighter::inlineMarkup(
-            QStringLiteral("**`file_name` only**"));
-        QCOMPARE(wrapping.size(), 1);
-        QCOMPARE(wrapping.at(0).kind, MarkdownHighlighter::InlineKind::Bold);
-        QCOMPARE(wrapping.at(0).content.start, 2);
-        QCOMPARE(wrapping.at(0).content.length, 16);
-        QCOMPARE(wrapping.at(0).markers[0].length, 2);
-        QCOMPARE(wrapping.at(0).markers[1].start, 18);
-    }
-
-    void keepsIntrawordUnderscoresLiteral() {
-        QVERIFY(MarkdownHighlighter::inlineMarkup(
-                    QStringLiteral("snake_case_name and default_line_height")).isEmpty());
-        QVERIFY(MarkdownHighlighter::inlineMarkup(QStringLiteral("a__b__c")).isEmpty());
-
-        // Emphasis still opens at a word boundary.
-        const auto underscoreBold =
-            MarkdownHighlighter::inlineMarkup(QStringLiteral("say __bold__ here"));
-        QCOMPARE(underscoreBold.size(), 1);
-        QCOMPARE(underscoreBold.at(0).content.start, 6);
-        QCOMPARE(underscoreBold.at(0).content.length, 4);
-
-        const auto emphasis = MarkdownHighlighter::inlineMarkup(
-            QStringLiteral("_italic_, **bold** and mid*word*"));
-        QCOMPARE(emphasis.size(), 3);
-        QCOMPARE(emphasis.at(0).kind, MarkdownHighlighter::InlineKind::Bold);
-        QCOMPARE(emphasis.at(0).content.length, 4);
-        QCOMPARE(emphasis.at(1).content.start, 1);
-        QCOMPARE(emphasis.at(1).content.length, 6);
-        QCOMPARE(emphasis.at(2).content.length, 4);
-    }
-
-    void respectsEscapedOpeningBackticks() {
-        const auto escaped = MarkdownHighlighter::inlineMarkup(
-            QStringLiteral(R"(\` *italic* \`)"));
-        QCOMPARE(escaped.size(), 1);
-        QCOMPARE(escaped.constFirst().kind, MarkdownHighlighter::InlineKind::Italic);
-        QVERIFY(MarkdownHighlighter::codeSpans(QStringLiteral(R"(\` *italic* \`)")).isEmpty());
-
-        const QString mixed = QStringLiteral(R"(\` *italic* `*literal*`)");
-        QCOMPARE(MarkdownHighlighter::inlineMarkup(mixed).size(), 1);
-        const auto code = MarkdownHighlighter::codeSpans(mixed);
-        QCOMPARE(code.size(), 1);
-        QCOMPARE(mixed.mid(code.constFirst().start, code.constFirst().length),
-                 QStringLiteral("`*literal*`"));
-
-        // An escaped backslash leaves the opening backtick active.
-        QVERIFY(MarkdownHighlighter::inlineMarkup(
-            QStringLiteral(R"(\\`*literal*`)")).isEmpty());
-        QCOMPARE(MarkdownHighlighter::codeSpans(
-            QStringLiteral(R"(\\`*literal*`)")).size(), 1);
-
-        // Backslashes inside code do not escape its closing delimiter.
-        const auto afterCode = MarkdownHighlighter::inlineMarkup(
-            QStringLiteral(R"(`code\` *italic*)"));
-        QCOMPARE(afterCode.size(), 1);
-        QCOMPARE(afterCode.constFirst().kind, MarkdownHighlighter::InlineKind::Italic);
-    }
-
-    void keepsEnclosedCodeStyling_data() {
-        QTest::addColumn<QString>("text");
-        QTest::addColumn<int>("kind");
-        QTest::newRow("italic") << QStringLiteral("*a `code` b*")
-                                << int(MarkdownHighlighter::InlineKind::Italic);
-        QTest::newRow("bold") << QStringLiteral("**a `code` b**")
-                              << int(MarkdownHighlighter::InlineKind::Bold);
-        QTest::newRow("link") << QStringLiteral("[a `code` b](https://example.com)")
-                              << int(MarkdownHighlighter::InlineKind::Link);
-    }
-
-    void keepsEnclosedCodeStyling() {
-        QFETCH(QString, text);
-        QFETCH(int, kind);
-        QTextDocument document;
-        document.setPlainText(text);
-        MarkdownHighlighter highlighter(&document);
-        highlighter.setTheme(true, "#101010", "#eeeeee", "#5584aa", "#23372b");
-        highlighter.rehighlight();
-
-        const auto formatAt = [&document](int position) {
-            for (const auto &range : document.firstBlock().layout()->formats()) {
-                if (position >= range.start && position < range.start + range.length)
-                    return range.format;
-            }
-            return QTextCharFormat();
-        };
-        const auto markup = MarkdownHighlighter::inlineMarkup(text);
-        QCOMPARE(markup.size(), 1);
-        QCOMPARE(int(markup.constFirst().kind), kind);
-        const auto prose = formatAt(text.indexOf(QLatin1Char('a')));
-        QCOMPARE(prose.fontItalic(), kind == int(MarkdownHighlighter::InlineKind::Italic));
-        QCOMPARE(prose.fontWeight() == QFont::Bold,
-                 kind == int(MarkdownHighlighter::InlineKind::Bold));
-        QCOMPARE(prose.fontUnderline(), kind == int(MarkdownHighlighter::InlineKind::Link));
-        QCOMPARE(prose.background().style(), Qt::NoBrush);
-
-        const int codeStart = text.indexOf(QLatin1Char('`'));
-        for (int i = codeStart; i < codeStart + 6; ++i) {
-            const auto code = formatAt(i);
-            QCOMPARE(code.background().color(), QColor("#23372b"));
-            QVERIFY(!code.fontItalic());
-            QVERIFY(code.fontWeight() != QFont::Bold);
-            QVERIFY(!code.fontUnderline());
-        }
-        for (const auto &marker : markup.constFirst().markers)
-            QCOMPARE(formatAt(marker.start).fontPointSize(), 1.0);
-    }
-
-    void leavesFencedCodeLiteral() {
-        QTextDocument document;
-        document.setPlainText(QStringLiteral("prose _italic_\n"
-                                            "```ruby\n"
-                                            "snake_case_name = *value*\n"
-                                            "```\n"
-                                            "after _italic_\n"));
-        MarkdownHighlighter highlighter(&document);
-        highlighter.setTheme(true, "#101010", "#eeeeee", "#5584aa", "#23372b");
-        highlighter.rehighlight();
-
-        const auto stateOf = [&document](int blockNumber) {
-            return document.findBlockByNumber(blockNumber).userState();
-        };
-        QCOMPARE(stateOf(0), int(MarkdownHighlighter::Prose));
-        QCOMPARE(stateOf(1), int(MarkdownHighlighter::InsideFence));
-        QCOMPARE(stateOf(2), int(MarkdownHighlighter::InsideFence));
-        QCOMPARE(stateOf(3), int(MarkdownHighlighter::Prose));
-        QCOMPARE(stateOf(4), int(MarkdownHighlighter::Prose));
-
-        // The fenced line sits on the code panel, with nothing italic and no
-        // marker hidden.
-        const QList<QTextLayout::FormatRange> fenced =
-            document.findBlockByNumber(2).layout()->formats();
-        QCOMPARE(fenced.size(), 1);
-        QCOMPARE(fenced.constFirst().length, document.findBlockByNumber(2).text().length());
-        QVERIFY(fenced.constFirst().format.background().style() != Qt::NoBrush);
-        for (const QTextLayout::FormatRange &range : fenced) {
-            QVERIFY(!range.format.fontItalic());
-            QVERIFY(range.format.foreground().color() != range.format.background().color());
-        }
-
-        const QList<QTextLayout::FormatRange> prose =
-            document.findBlockByNumber(4).layout()->formats();
-        QVERIFY(std::any_of(prose.cbegin(), prose.cend(),
-                            [](const QTextLayout::FormatRange &range) {
-                                return range.format.fontItalic();
-                            }));
-    }
-
-    void opensFencesOnlyWhereMarkdownDoes() {
-        QTextDocument document;
-        document.setPlainText(QStringLiteral("```inline``` and _italic_\n"
-                                            "````md\n"
-                                            "```\n"
-                                            "still code\n"
-                                            "````\n"
-                                            "after _italic_\n"));
-        MarkdownHighlighter highlighter(&document);
-        highlighter.setTheme(true, "#101010", "#eeeeee", "#5584aa", "#23372b");
-        highlighter.rehighlight();
-
-        const auto stateOf = [&document](int blockNumber) {
-            return document.findBlockByNumber(blockNumber).userState();
-        };
-        // Backticks that close on the same line are inline code, not a fence.
-        QCOMPARE(stateOf(0), int(MarkdownHighlighter::Prose));
-        // A four-backtick fence is not closed by three.
-        QVERIFY(stateOf(1) >= int(MarkdownHighlighter::InsideFence));
-        QVERIFY(stateOf(2) >= int(MarkdownHighlighter::InsideFence));
-        QVERIFY(stateOf(3) >= int(MarkdownHighlighter::InsideFence));
-        QCOMPARE(stateOf(4), int(MarkdownHighlighter::Prose));
-        QCOMPARE(stateOf(5), int(MarkdownHighlighter::Prose));
-
-        QCOMPARE(MarkdownHighlighter::openingFenceLength(QStringLiteral("```ruby")), 3);
-        QCOMPARE(MarkdownHighlighter::openingFenceLength(QStringLiteral("    ```")), 0);
-        QVERIFY(!MarkdownHighlighter::closesFence(QStringLiteral("``` text"), 3));
-    }
-
-    void hidesNoMarkersInsideCode() {
-        Backend backend;
-        QQmlEngine engine;
-        QQmlComponent component(&engine);
-        component.setData("import QtQuick\nTextEdit {}", QUrl());
-        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-        QScopedPointer<QObject> editor(component.create());
-        QVERIFY2(editor, qPrintable(component.errorString()));
-        auto *quickDocument = editor->property("textDocument").value<QQuickTextDocument *>();
-        QVERIFY(quickDocument);
-        backend.attachDocument(quickDocument);
-        QTextDocument &document = *quickDocument->textDocument();
-        auto *highlighter = document.findChild<MarkdownHighlighter *>();
-        QVERIFY(highlighter);
-        editor->setProperty("text", QStringLiteral("``` **opening**\n"
-                                                   "# _literal_ [link](url)\n"
-                                                   "```  \n"
-                                                   "*prose*\n"
-                                                   "`*literal*`\n"
-                                                   "```\n"
-                                                   "_unterminated_"));
-        highlighter->rehighlight();
-        const auto hiddenIn = [&](int blockNumber) {
-            int hidden = 0;
-            for (const auto &range : document.findBlockByNumber(blockNumber).layout()->formats()) {
-                if (range.format.fontPointSize() == 1.0)
-                    hidden += range.length;
-            }
-            return hidden;
-        };
-        for (int blockNumber : {0, 1, 2, 4, 5, 6})
-            QCOMPARE(hiddenIn(blockNumber), 0);
-        QCOMPARE(hiddenIn(3), 2);
-
-        // Removing a fence rehighlights the following blocks as prose.
-        QTextCursor cursor(&document);
-        cursor.setPosition(document.findBlockByNumber(5).position());
-        cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
-        cursor.removeSelectedText();
-        QTRY_COMPARE(document.findBlockByNumber(6).userState(), int(MarkdownHighlighter::Prose));
-        QCOMPARE(hiddenIn(6), 2);
-    }
-
-    void showsMarkersAroundTheCaret() {
-        const QString text = QStringLiteral("a **b** c");
-        // Away from the bold, its markers stay hidden.
-        for (int caret : {0, 1, 8, 9}) {
-            const auto formats = highlightedFormats(text, caret);
-            for (int i : {2, 3, 5, 6})
-                QCOMPARE(formats.at(i).fontPointSize(), 1.0);
-        }
-        // In it or against either end, they show, still in the marker colour.
-        for (int caret : {2, 3, 4, 5, 7}) {
-            const auto formats = highlightedFormats(text, caret);
-            for (int i : {2, 3, 5, 6}) {
-                QVERIFY(formats.at(i).fontPointSize() != 1.0);
-                QCOMPARE(formats.at(i).foreground().color(), QColor(QStringLiteral("#4f525a")));
-            }
-            QCOMPARE(formats.at(4).fontWeight(), int(QFont::Bold));
-        }
-
-        // Everything the caret sits in shows, and nothing beside it.
-        const QString nested = QStringLiteral("*a __b__ c* _d_");
-        const auto formats = highlightedFormats(nested, 5);
-        for (int i : {0, 3, 4, 6, 7, 10})
-            QVERIFY(formats.at(i).fontPointSize() != 1.0);
-        for (int i : {12, 14})
-            QCOMPARE(formats.at(i).fontPointSize(), 1.0);
-
-        // Moving to another line hides them again there.
-        QTextDocument document;
-        document.setPlainText(QStringLiteral("**a**\nb"));
-        MarkdownHighlighter highlighter(&document);
-        highlighter.setCaret(1);
-        QVERIFY(document.firstBlock().layout()->formats().constFirst().format.fontPointSize() != 1.0);
-        highlighter.setCaret(7);
-        QCOMPARE(document.firstBlock().layout()->formats().constFirst().format.fontPointSize(), 1.0);
-
-        // Moving across two spans on the same line toggles each span's markers.
-        QTextDocument multi;
-        multi.setPlainText(QStringLiteral("**a** **b**"));
-        MarkdownHighlighter multiHighlighter(&multi);
-        multiHighlighter.rehighlight();
-        const auto pointSizeAt = [&multi](int index) {
-            for (const auto &range : multi.firstBlock().layout()->formats()) {
-                if (index >= range.start && index < range.start + range.length)
-                    return range.format.fontPointSize();
-            }
-            return qreal(-1);
-        };
-        multiHighlighter.setCaret(2);
-        QVERIFY(pointSizeAt(0) != 1.0);
-        QCOMPARE(pointSizeAt(6), 1.0);
-        multiHighlighter.setCaret(8);
-        QCOMPARE(pointSizeAt(0), 1.0);
-        QVERIFY(pointSizeAt(6) != 1.0);
     }
 
     void takesTheCodePanelFromTheTheme() {
@@ -2076,100 +1532,7 @@ private slots:
                 != QColor(QStringLiteral("#0c0b0c")));
     }
 
-    void rendersBoldItalicRuns() {
-        const QString text = QStringLiteral("a ***word*** b");
-        const auto markup = MarkdownHighlighter::inlineMarkup(text);
-        QCOMPARE(markup.size(), 2);
-        QCOMPARE(markup.at(0).kind, MarkdownHighlighter::InlineKind::Bold);
-        QCOMPARE(markup.at(1).kind, MarkdownHighlighter::InlineKind::Italic);
-        QCOMPARE(markup.at(1).content.start, 5);
-        QCOMPARE(markup.at(1).content.length, 4);
-
-        const auto formats = highlightedFormats(text);
-        QVERIFY(formats.at(5).fontItalic());
-        QCOMPARE(formats.at(5).fontWeight(), int(QFont::Bold));
-        for (int i : {2, 3, 4, 9, 10, 11})
-            QCOMPARE(formats.at(i).fontPointSize(), 1.0);
-    }
-
     // Markers nested inside other markup stay hidden, as the caret skips them.
-    void hidesMarkersInsideNestedMarkup() {
-        const QString linked = QStringLiteral("[**a**](u)");
-        const auto linkFormats = highlightedFormats(linked);
-        for (int i : {0, 1, 2, 4, 5, 6})
-            QCOMPARE(linkFormats.at(i).fontPointSize(), 1.0);
-        QCOMPARE(linkFormats.at(3).fontWeight(), int(QFont::Bold));
-        QVERIFY(linkFormats.at(3).fontUnderline());
-
-        const QString nested = QStringLiteral("*a __b__ c*");
-        const auto nestedFormats = highlightedFormats(nested);
-        for (int i : {0, 3, 4, 6, 7, 10})
-            QCOMPARE(nestedFormats.at(i).fontPointSize(), 1.0);
-        QVERIFY(nestedFormats.at(5).fontItalic());
-        QCOMPARE(nestedFormats.at(5).fontWeight(), int(QFont::Bold));
-    }
-
-    void honoursBackslashEscapes() {
-        QVERIFY(MarkdownHighlighter::inlineMarkup(QStringLiteral("\\*not\\* here")).isEmpty());
-        QVERIFY(MarkdownHighlighter::inlineMarkup(QStringLiteral("\\[x](y)")).isEmpty());
-        QVERIFY(MarkdownHighlighter::inlineMarkup(QStringLiteral("\\~~not~~")).isEmpty());
-        // An escaped backslash leaves the marker alone.
-        QCOMPARE(MarkdownHighlighter::inlineMarkup(QStringLiteral("\\\\*yes*")).size(), 1);
-    }
-
-    void leavesThematicBreaksAlone() {
-        for (const QString &rule : {QStringLiteral("*****"), QStringLiteral("___"),
-                                    QStringLiteral("* * *")}) {
-            QVERIFY2(MarkdownHighlighter::inlineMarkup(rule).isEmpty(), qPrintable(rule));
-            const auto formats = highlightedFormats(rule);
-            for (const QTextCharFormat &format : formats) {
-                QVERIFY(format.fontWeight() != QFont::Bold);
-                QVERIFY(format.fontPointSize() != 1.0);
-            }
-        }
-    }
-
-    void mergesInlineStylesWithTheBlock() {
-        // A heading stays bold under italic, a link, or code.
-        const auto heading = highlightedFormats(QStringLiteral("# head *it* [l](u) `c`"));
-        QVERIFY(heading.at(8).fontItalic());
-        QCOMPARE(heading.at(8).fontWeight(), int(QFont::Bold));
-        QCOMPARE(heading.at(13).fontWeight(), int(QFont::Bold));
-        QCOMPARE(heading.at(20).fontWeight(), int(QFont::Bold));
-
-        // A quote keeps its colour under bold.
-        const auto quote = highlightedFormats(QStringLiteral("> quote **b**"));
-        QCOMPARE(quote.at(10).fontWeight(), int(QFont::Bold));
-        QCOMPARE(quote.at(10).foreground().color(), quote.at(3).foreground().color());
-    }
-
-    void recognisesTildeFences() {
-        QTextDocument document;
-        document.setPlainText(QStringLiteral("~~~js\n"
-                                            "*code*\n"
-                                            "```\n"
-                                            "~~~\n"
-                                            "after *it*\n"));
-        MarkdownHighlighter highlighter(&document);
-        highlighter.rehighlight();
-        const auto stateOf = [&document](int blockNumber) {
-            return document.findBlockByNumber(blockNumber).userState();
-        };
-        QVERIFY(stateOf(0) >= int(MarkdownHighlighter::InsideFence));
-        QVERIFY(stateOf(1) >= int(MarkdownHighlighter::InsideFence));
-        // Backticks do not close a tilde fence.
-        QVERIFY(stateOf(2) >= int(MarkdownHighlighter::InsideFence));
-        QCOMPARE(stateOf(3), int(MarkdownHighlighter::Prose));
-        QCOMPARE(stateOf(4), int(MarkdownHighlighter::Prose));
-    }
-
-    void readsLinkDestinationsWithParentheses() {
-        QCOMPARE(MarkdownHighlighter::linkUrlAt(QStringLiteral("[a](b(c))"), 1),
-                 QStringLiteral("b(c)"));
-        QCOMPARE(MarkdownHighlighter::linkUrlAt(QStringLiteral("[a](b) and (c)"), 1),
-                 QStringLiteral("b"));
-    }
-
     void reportsThemeChangesOnlyWhenTheyHappen() {
         ScopedTheme theme("mode = \"dark\"\nbackground = \"#111111\"\n");
         QVERIFY(theme.ok);
@@ -2184,120 +1547,12 @@ private slots:
         QCOMPARE(modeSpy.count(), 0);
     }
 
-    void ignoresInlineMarkdownInsideCodeSpans() {
-        QCOMPARE(MarkdownHighlighter::inlineMarkup(
-                     QStringLiteral("`The_brown_fox` jumps")).size(), 0);
-        QCOMPARE(MarkdownHighlighter::inlineMarkup(
-                     QStringLiteral("`a **b** [c](d)` and `e`")).size(), 0);
-
-        const auto mixed = MarkdownHighlighter::inlineMarkup(
-            QStringLiteral("`code_span` then *real* emphasis"));
-        QCOMPARE(mixed.size(), 1);
-        QCOMPARE(mixed.at(0).kind, MarkdownHighlighter::InlineKind::Italic);
-        QCOMPARE(mixed.at(0).content.start, 18);
-    }
-
     // A code span makes its own contents literal; it does not stop markup that
     // merely encloses one. Only a delimiter landing inside the code span does.
-    void keepsMarkupThatEnclosesACodeSpan() {
-        const auto spanning = MarkdownHighlighter::inlineMarkup(
-            QStringLiteral("_a `b` c_"));
-        QCOMPARE(spanning.size(), 1);
-        QCOMPARE(spanning.at(0).kind, MarkdownHighlighter::InlineKind::Italic);
-        QCOMPARE(spanning.at(0).content.start, 1);
-        QCOMPARE(spanning.at(0).content.length, 7);
-
-        const auto linked = MarkdownHighlighter::inlineMarkup(
-            QStringLiteral("[see `code`](url)"));
-        QCOMPARE(linked.size(), 1);
-        QCOMPARE(linked.at(0).kind, MarkdownHighlighter::InlineKind::Link);
-        QCOMPARE(linked.at(0).content.start, 1);
-        QCOMPARE(linked.at(0).content.length, 10);
-
-        const auto wrapped = MarkdownHighlighter::inlineMarkup(
-            QStringLiteral("*`code`*"));
-        QCOMPARE(wrapped.size(), 1);
-        QCOMPARE(wrapped.at(0).kind, MarkdownHighlighter::InlineKind::Italic);
-
-        const auto bold = MarkdownHighlighter::inlineMarkup(
-            QStringLiteral("**a `b` c**"));
-        QCOMPARE(bold.size(), 1);
-        QCOMPARE(bold.at(0).kind, MarkdownHighlighter::InlineKind::Bold);
-        QCOMPARE(bold.at(0).content.start, 2);
-        QCOMPARE(bold.at(0).content.length, 7);
-
-        // The closing underscore is inside the code span, so it is not a marker.
-        QCOMPARE(MarkdownHighlighter::inlineMarkup(
-                     QStringLiteral("_a `b_ c` d_")).size(), 0);
-    }
-
     // Emphasis may enclose a code span, so the code pass has to run last for the
     // code span to keep its own styling.
-    void stylesAnEnclosedCodeSpanAsCode() {
-        QTextDocument document;
-        MarkdownHighlighter highlighter(&document);
-        document.setPlainText(QStringLiteral("_a `b` c_"));
-        // The code panel comes from the theme, as Backend passes it in.
-        highlighter.setTheme(true, "#101010", "#eeeeee", "#5584aa", "#23372b");
-        // The constructor's own rehighlight is queued, so ask for one directly.
-        highlighter.rehighlight();
-
-        const QTextBlock block = document.firstBlock();
-        QVERIFY(block.isValid());
-        const auto formatAt = [&block](int index) {
-            QTextCharFormat found;
-            for (const QTextLayout::FormatRange &range : block.layout()->formats()) {
-                if (index >= range.start && index < range.start + range.length)
-                    found = range.format;
-            }
-            return found;
-        };
-
-        // "a" is italic and carries no code background.
-        QVERIFY(formatAt(1).fontItalic());
-        QCOMPARE(formatAt(1).background().style(), Qt::NoBrush);
-
-        // The code span keeps the code background and is not italicised.
-        QVERIFY(formatAt(4).background().style() != Qt::NoBrush);
-        QVERIFY(!formatAt(4).fontItalic());
-    }
-
     // A stray asterisk next to whitespace is not an emphasis delimiter, so it
     // must not swallow a bullet or the operands of arithmetic.
-    void keepsWhitespaceDelimitedAsterisksLiteral() {
-        // Only `*important*` is markup; the bullet stays a bullet.
-        const auto bullet = MarkdownHighlighter::inlineMarkup(
-            QStringLiteral("* first *important* point"));
-        QCOMPARE(bullet.size(), 1);
-        QCOMPARE(bullet.at(0).kind, MarkdownHighlighter::InlineKind::Italic);
-        QCOMPARE(bullet.at(0).content.start, 9);
-        QCOMPARE(bullet.at(0).content.length, 9);
-        QCOMPARE(bullet.at(0).markers[0].start, 8);
-        QCOMPARE(bullet.at(0).markers[1].start, 18);
-
-        // Multiplication stays exactly as typed.
-        QCOMPARE(MarkdownHighlighter::inlineMarkup(
-                     QStringLiteral("2 * 3 * 4")).size(), 0);
-
-        // Real emphasis is unaffected.
-        const auto shortWord = MarkdownHighlighter::inlineMarkup(QStringLiteral("*a*"));
-        QCOMPARE(shortWord.size(), 1);
-        QCOMPARE(shortWord.at(0).kind, MarkdownHighlighter::InlineKind::Italic);
-        QCOMPARE(shortWord.at(0).content.start, 1);
-        QCOMPARE(shortWord.at(0).content.length, 1);
-
-        const auto longPhrase =
-            MarkdownHighlighter::inlineMarkup(QStringLiteral("*longer text*"));
-        QCOMPARE(longPhrase.size(), 1);
-        QCOMPARE(longPhrase.at(0).content.length, 11);
-
-        const auto mixed = MarkdownHighlighter::inlineMarkup(
-            QStringLiteral("**bold** and *italic*"));
-        QCOMPARE(mixed.size(), 2);
-        QCOMPARE(mixed.at(0).kind, MarkdownHighlighter::InlineKind::Bold);
-        QCOMPARE(mixed.at(1).kind, MarkdownHighlighter::InlineKind::Italic);
-    }
-
     void labelsTheAccentInWhicheverReads() {
         // A light accent takes a dark label, a dark one a light label.
         QCOMPARE(Backend::readableOn(QStringLiteral("#FFD60A")), QStringLiteral("black"));
@@ -2900,36 +2155,6 @@ private slots:
         QCOMPARE(backend.status(), QStringLiteral("portal unavailable"));
     }
 
-    void copiesRenderedHtml() {
-        const QString mainQmlPath = QFINDTESTDATA("../src/Main.qml");
-        QVERIFY(!mainQmlPath.isEmpty());
-
-        Backend backend;
-        QQmlEngine engine;
-        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
-        QQmlComponent component(&engine, QUrl::fromLocalFile(mainQmlPath));
-        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-        QScopedPointer<QObject> window(component.create());
-        QVERIFY2(window, qPrintable(component.errorString()));
-
-        QObject *editor = window->findChild<QObject *>(QStringLiteral("sourceEditor"));
-        QVERIFY(editor);
-        editor->setProperty("text", QStringLiteral("# Title\n\nFirst **bold**.\n\nSecond."));
-        backend.copyAsHtml();
-
-        const QMimeData *mimeData = QGuiApplication::clipboard()->mimeData();
-        QVERIFY(mimeData);
-        QVERIFY(mimeData->hasHtml());
-        const QString html = mimeData->html();
-        QVERIFY(html.contains(QStringLiteral("<h1>")));
-        QVERIFY(html.contains(QStringLiteral("<p>First ")));
-        QVERIFY(html.contains(QStringLiteral("<body>")));
-        QVERIFY(html.contains(QStringLiteral("font-weight:700;\">bold</span>")));
-        QVERIFY(!html.contains(QStringLiteral("font-family")));
-        QVERIFY(!html.contains(QStringLiteral("margin")));
-        QCOMPARE(mimeData->text(), QStringLiteral("Title\nFirst bold.\nSecond."));
-    }
-
     void flashesScrollBarOnlyWhenPaging() {
         const QString mainQmlPath = QFINDTESTDATA("../src/Main.qml");
         QVERIFY(!mainQmlPath.isEmpty());
@@ -2969,112 +2194,6 @@ private slots:
         QTest::keyClick(window, Qt::Key_Home, Qt::ControlModifier);
         QVERIFY(linger->property("running").toBool());
         QCOMPARE(editor->property("cursorPosition").toInt(), 0);
-    }
-
-    void breaksLinesOnReturn() {
-        const QString mainQmlPath = QFINDTESTDATA("../src/Main.qml");
-        QVERIFY(!mainQmlPath.isEmpty());
-
-        Backend backend;
-        QQmlEngine engine;
-        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
-        QQmlComponent component(&engine, QUrl::fromLocalFile(mainQmlPath));
-        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-        QScopedPointer<QObject> object(component.create());
-        QVERIFY2(object, qPrintable(component.errorString()));
-
-        auto *window = qobject_cast<QQuickWindow *>(object.data());
-        QVERIFY(window);
-        window->show();
-        QVERIFY(QTest::qWaitForWindowExposed(window));
-
-        QObject *editor = window->findChild<QObject *>(QStringLiteral("sourceEditor"));
-        QVERIFY(editor);
-        QMetaObject::invokeMethod(editor, "forceActiveFocus");
-        QVERIFY(editor->property("activeFocus").toBool());
-
-        auto text = [&] { return editor->property("text").toString(); };
-        auto load = [&](const QString &content, int position) {
-            editor->setProperty("text", content);
-            editor->setProperty("cursorPosition", position);
-        };
-        auto returnKey = [&] { QTest::keyClick(window, Qt::Key_Return); };
-
-        // Ending a paragraph leaves the blank line that separates it from the
-        // next one.
-        load(QStringLiteral("one\n\ntwo"), 8);
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("one\n\ntwo\n\n"));
-
-        // On a line that is already blank there is nothing to separate from,
-        // so Return is worth one line, not two.
-        load(QStringLiteral("one\n\ntwo"), 4);
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("one\n\n\ntwo"));
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("one\n\n\n\ntwo"));
-
-        // An empty document is a blank line too.
-        load(QString(), 0);
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("\n"));
-
-        // Whitespace left behind on a line still reads as blank.
-        load(QStringLiteral("one\n  \ntwo"), 5);
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("one\n \n \ntwo"));
-
-        // A selection dragged right to left leaves the caret on the blank line
-        // it began on, but the break lands on the line it leaves behind.
-        load(QStringLiteral("one\n\ntwo"), 7);
-        QMetaObject::invokeMethod(editor, "moveCursorSelection", Q_ARG(int, 4));
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("one\n\n\no"));
-
-        // A list carries its marker down, and an item left empty drops the
-        // marker to end the list.
-        load(QStringLiteral("- item"), 6);
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("- item\n- "));
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("- item\n\n"));
-
-        // Selecting an item's text right-to-left and pressing Return removes
-        // the selection along with the now-empty marker.
-        load(QStringLiteral("- item"), 6);
-        QMetaObject::invokeMethod(editor, "moveCursorSelection", Q_ARG(int, 2));
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("\n"));
-
-        // Selecting across lines from a list item acts on the selection's
-        // start rather than the caret's line: emptying it leaves the list,
-        // while keeping text continues it.
-        load(QStringLiteral("- item\nsecond"), 2);
-        QMetaObject::invokeMethod(editor, "moveCursorSelection", Q_ARG(int, 13));
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("\n"));
-        load(QStringLiteral("- item\nsecond"), 4);
-        QMetaObject::invokeMethod(editor, "moveCursorSelection", Q_ARG(int, 13));
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("- it\n- "));
-
-        // Inside a code fence every line is its own, blank ones included.
-        load(QStringLiteral("```\ncode\n```"), 8);
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("```\ncode\n\n```"));
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("```\ncode\n\n\n```"));
-
-        // A four-backtick opening fence is only inside code past all four
-        // backticks, not after the third.
-        load(QStringLiteral("````md\ncode\n````"), 0);
-        QVERIFY(!backend.insideFence(3));
-        QVERIFY(backend.insideFence(4));
-        // Out-of-range positions clamp to the document bounds cleanly.
-        QVERIFY(!backend.insideFence(-5));
-        QVERIFY(!backend.insideFence(999));
-        QVERIFY(backend.emphasisSpanAt(-5, QStringLiteral("**")).isEmpty());
-        QVERIFY(backend.linkUrlAt(999).isEmpty());
     }
 
     void fallsBackFromNonPositiveWindowGeometry() {
@@ -3128,315 +2247,6 @@ private slots:
         QCOMPARE(saved.value(QStringLiteral("width")).toInt(), 900);
         QCOMPARE(saved.value(QStringLiteral("height")).toInt(), 650);
         QCOMPARE(saved.value(QStringLiteral("maximized")).toBool(), false);
-    }
-
-    void nestsListItemsOnTab() {
-        const QString mainQmlPath = QFINDTESTDATA("../src/Main.qml");
-        QVERIFY(!mainQmlPath.isEmpty());
-
-        Backend backend;
-        QQmlEngine engine;
-        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
-        QQmlComponent component(&engine, QUrl::fromLocalFile(mainQmlPath));
-        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-        QScopedPointer<QObject> object(component.create());
-        QVERIFY2(object, qPrintable(component.errorString()));
-
-        auto *window = qobject_cast<QQuickWindow *>(object.data());
-        QVERIFY(window);
-        window->show();
-        QVERIFY(QTest::qWaitForWindowExposed(window));
-
-        QObject *editor = window->findChild<QObject *>(QStringLiteral("sourceEditor"));
-        QVERIFY(editor);
-        QMetaObject::invokeMethod(editor, "forceActiveFocus");
-        QVERIFY(editor->property("activeFocus").toBool());
-
-        auto text = [&] { return editor->property("text").toString(); };
-        auto caret = [&] { return editor->property("cursorPosition").toInt(); };
-        auto load = [&](const QString &content, int position) {
-            editor->setProperty("text", content);
-            editor->setProperty("cursorPosition", position);
-        };
-        auto tabKey = [&] { QTest::keyClick(window, Qt::Key_Tab); };
-        auto backtabKey = [&] { QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier); };
-
-        auto selection = [&] {
-            return QStringLiteral("%1-%2@%3").arg(editor->property("selectionStart").toInt())
-                                             .arg(editor->property("selectionEnd").toInt())
-                                             .arg(caret());
-        };
-
-        // An item nests four spaces under the item above, the caret rides
-        // along, and Shift+Tab puts it back.
-        load(QStringLiteral("- one\n- two"), 11);
-        tabKey();
-        QCOMPARE(text(), QStringLiteral("- one\n    - two"));
-        QCOMPARE(caret(), 15);
-        backtabKey();
-        QCOMPARE(text(), QStringLiteral("- one\n- two"));
-        QCOMPARE(caret(), 11);
-
-        // One undo takes a nesting back.
-        tabKey();
-        QMetaObject::invokeMethod(editor, "undo");
-        QCOMPARE(text(), QStringLiteral("- one\n- two"));
-
-        // Return carries an item's indentation onto the next as it is.
-        load(QStringLiteral("\u00a0- a"), 4);
-        QTest::keyClick(window, Qt::Key_Return);
-        QCOMPARE(backend.documentText(), QStringLiteral("\u00a0- a\n\u00a0- "));
-
-        // A line separator starts a line as a newline does, and stays one.
-        load(QStringLiteral("- a\u2028- b"), 0);
-        QMetaObject::invokeMethod(editor, "selectAll");
-        tabKey();
-        QCOMPARE(backend.documentText(), QStringLiteral("    - a\u2028    - b"));
-
-        // The same step nests under ordered markers, the empty one Return
-        // leaves included, and Shift+Tab steps back out one level.
-        load(QStringLiteral("1. one"), 6);
-        QTest::keyClick(window, Qt::Key_Return);
-        tabKey();
-        QCOMPARE(text(), QStringLiteral("1. one\n    2. "));
-        load(QStringLiteral("10. a\n- b"), 9);
-        tabKey();
-        QCOMPARE(text(), QStringLiteral("10. a\n    - b"));
-        load(QStringLiteral("1. a\n    - b\n        - c"), 24);
-        backtabKey();
-        QCOMPARE(text(), QStringLiteral("1. a\n    - b\n    - c"));
-
-        // The first item nests all the same, an outermost one has nowhere to
-        // go, and a tab-indented one comes out like a spaced one.
-        load(QStringLiteral("- a"), 3);
-        tabKey();
-        QCOMPARE(text(), QStringLiteral("    - a"));
-        backtabKey();
-        backtabKey();
-        QCOMPARE(text(), QStringLiteral("- a"));
-        load(QStringLiteral("- a\n\t- b"), 8);
-        backtabKey();
-        QCOMPARE(text(), QStringLiteral("- a\n- b"));
-
-        // A selection moves the items it touches together, keeping their
-        // depth and its own direction, but not a line it only reaches the
-        // start of.
-        load(QStringLiteral("- a\n- b\n    - c\n- d"), 16);
-        QMetaObject::invokeMethod(editor, "moveCursorSelection", Q_ARG(int, 4));
-        tabKey();
-        QCOMPARE(text(), QStringLiteral("- a\n    - b\n        - c\n- d"));
-        QCOMPARE(selection(), QStringLiteral("8-24@8"));
-
-        // Shift+Tab lifts every line by one step, no further than the
-        // shallowest line goes, so the nesting within the selection is kept.
-        load(QStringLiteral("- a\n  - b\n    - c"), 6);
-        QMetaObject::invokeMethod(editor, "moveCursorSelection", Q_ARG(int, 17));
-        backtabKey();
-        QCOMPARE(text(), QStringLiteral("- a\n- b\n  - c"));
-        load(QStringLiteral("- a\n    - b\n  - c"), 6);
-        QMetaObject::invokeMethod(editor, "moveCursorSelection", Q_ARG(int, 17));
-        backtabKey();
-        QCOMPARE(text(), QStringLiteral("- a\n  - b\n- c"));
-        load(QStringLiteral("    - a\n    - b"), 0);
-        QMetaObject::invokeMethod(editor, "moveCursorSelection", Q_ARG(int, 10));
-        backtabKey();
-        QCOMPARE(text(), QStringLiteral("- a\n- b"));
-        QCOMPARE(selection(), QStringLiteral("0-4@4"));
-        load(QStringLiteral("- a\n \t- b\n    - c"), 4);
-        QMetaObject::invokeMethod(editor, "moveCursorSelection", Q_ARG(int, 15));
-        backtabKey();
-        QCOMPARE(text(), QStringLiteral("- a\n- b\n- c"));
-
-        // Indented continuation lines move with their item, but a paragraph
-        // at the margin is no item, so Tab leaves the list alone.
-        load(QStringLiteral("- a\n- b\n  more"), 4);
-        QMetaObject::invokeMethod(editor, "moveCursorSelection", Q_ARG(int, 14));
-        tabKey();
-        QCOMPARE(text(), QStringLiteral("- a\n    - b\n      more"));
-        load(QStringLiteral("- a\n- b\n\nParagraph"), 4);
-        QMetaObject::invokeMethod(editor, "moveCursorSelection", Q_ARG(int, 18));
-        tabKey();
-        QVERIFY(!text().contains(QStringLiteral("    ")));
-
-        // A fence indented under an item moves with it, but one that starts
-        // the selection, or a selection running from a list into a code
-        // fence, is left alone.
-        load(QStringLiteral("- a\n- b\n  ```\n  code\n  ```"), 4);
-        QMetaObject::invokeMethod(editor, "moveCursorSelection", Q_ARG(int, 26));
-        tabKey();
-        QCOMPARE(text(), QStringLiteral("- a\n    - b\n      ```\n      code\n      ```"));
-        load(QStringLiteral("  ```\n  - x\n  ```"), 0);
-        QMetaObject::invokeMethod(editor, "moveCursorSelection", Q_ARG(int, 17));
-        tabKey();
-        QVERIFY(!text().contains(QStringLiteral("    ")));
-        load(QStringLiteral("- a\n  ```\n  - x\n  ```"), 0);
-        QMetaObject::invokeMethod(editor, "moveCursorSelection", Q_ARG(int, 14));
-        tabKey();
-        QVERIFY(!text().contains(QStringLiteral("    ")));
-
-        // Outside a list, on a rule, and inside a code fence, Tab types a tab.
-        load(QStringLiteral("plain"), 5);
-        tabKey();
-        QCOMPARE(text(), QStringLiteral("plain\t"));
-        load(QStringLiteral("\n- a"), 0);
-        tabKey();
-        QCOMPARE(text(), QStringLiteral("\t\n- a"));
-        load(QStringLiteral("- a\n* * *"), 9);
-        tabKey();
-        QCOMPARE(text(), QStringLiteral("- a\n* * *\t"));
-        load(QStringLiteral("```\n- a\n```"), 7);
-        tabKey();
-        QCOMPARE(text(), QStringLiteral("```\n- a\t\n```"));
-    }
-
-    void closesParagraphBreaksOnBackspace() {
-        const QString mainQmlPath = QFINDTESTDATA("../src/Main.qml");
-        QVERIFY(!mainQmlPath.isEmpty());
-
-        Backend backend;
-        QQmlEngine engine;
-        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
-        QQmlComponent component(&engine, QUrl::fromLocalFile(mainQmlPath));
-        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-        QScopedPointer<QObject> object(component.create());
-        QVERIFY2(object, qPrintable(component.errorString()));
-
-        auto *window = qobject_cast<QQuickWindow *>(object.data());
-        QVERIFY(window);
-        window->show();
-        QVERIFY(QTest::qWaitForWindowExposed(window));
-
-        QObject *editor = window->findChild<QObject *>(QStringLiteral("sourceEditor"));
-        QVERIFY(editor);
-        QMetaObject::invokeMethod(editor, "forceActiveFocus");
-        QVERIFY(editor->property("activeFocus").toBool());
-
-        auto text = [&] { return editor->property("text").toString(); };
-        auto caret = [&] { return editor->property("cursorPosition").toInt(); };
-        auto load = [&](const QString &content, int position) {
-            editor->setProperty("text", content);
-            editor->setProperty("cursorPosition", position);
-        };
-        auto returnKey = [&] { QTest::keyClick(window, Qt::Key_Return); };
-        auto backspaceKey = [&] { QTest::keyClick(window, Qt::Key_Backspace); };
-
-        // Backspace at the head of a paragraph closes the whole break above
-        // it, so the two paragraphs join in one press rather than two, and
-        // the caret lands where they meet.
-        load(QStringLiteral("one\n\ntwo"), 5);
-        backspaceKey();
-        QCOMPARE(text(), QStringLiteral("onetwo"));
-        QCOMPARE(caret(), 3);
-
-        // Ending a paragraph writes both breaks at once, and one Backspace
-        // takes both back. A Return on the blank line of "one\n\n\ntwo" can
-        // leave this very document with the caret in this very place, so it
-        // is not provenance that decides here: it is that the gap is left
-        // standing either way, and this is much the commoner press.
-        load(QStringLiteral("one\n\ntwo"), 3);
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("one\n\n\n\ntwo"));
-        backspaceKey();
-        QCOMPARE(text(), QStringLiteral("one\n\ntwo"));
-        QCOMPARE(caret(), 3);
-
-        // Which is what a Return inside a wide gap costs: the same rule reads
-        // this as the paragraph-ending press it cannot be told apart from, so
-        // the writer gets back one blank line fewer than they had. The gap
-        // still separates the paragraphs, and one more Return returns it.
-        load(QStringLiteral("one\n\n\n\ntwo"), 4);
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("one\n\n\n\n\ntwo"));
-        backspaceKey();
-        QCOMPARE(text(), QStringLiteral("one\n\n\ntwo"));
-        QCOMPARE(caret(), 3);
-
-        // Return on a blank line writes a single break, so Backspace must
-        // take back a single break too. Closing the pair behind the caret
-        // would swallow the separator that was there beforehand and leave
-        // the two paragraphs with nothing between them.
-        load(QStringLiteral("one\n\ntwo"), 4);
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("one\n\n\ntwo"));
-        backspaceKey();
-        QCOMPARE(text(), QStringLiteral("one\n\ntwo"));
-
-        // The same holds however far the gap has grown: each Return is worth
-        // one Backspace.
-        load(QStringLiteral("one\n\ntwo"), 4);
-        returnKey();
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("one\n\n\n\ntwo"));
-        backspaceKey();
-        backspaceKey();
-        QCOMPARE(text(), QStringLiteral("one\n\ntwo"));
-
-        // A line with nothing but spaces on it is a blank line, and Return
-        // above one writes a single break there too.
-        load(QStringLiteral("one\n  \ntwo"), 4);
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("one\n\n  \ntwo"));
-        backspaceKey();
-        QCOMPARE(text(), QStringLiteral("one\n  \ntwo"));
-
-        // On the blank line a document ends with, the two Returns leave the
-        // same text behind and no reading of it says which was pressed.
-        // Backspace takes one break, because taking two would carry off the
-        // line the document already ended with.
-        load(QStringLiteral("one\n"), 4);
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("one\n\n"));
-        backspaceKey();
-        QCOMPARE(text(), QStringLiteral("one\n"));
-
-        // Which costs the paragraph that ends a document a second press,
-        // and that is the whole of what it costs: nothing is lost on the
-        // way through.
-        load(QStringLiteral("one\n\ntwo"), 8);
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("one\n\ntwo\n\n"));
-        backspaceKey();
-        QCOMPARE(text(), QStringLiteral("one\n\ntwo\n"));
-        backspaceKey();
-        QCOMPARE(text(), QStringLiteral("one\n\ntwo"));
-
-        // An empty document is a blank line, so it takes two Returns to open
-        // a gap and two Backspaces to close it again.
-        load(QString(), 0);
-        returnKey();
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("\n\n"));
-        backspaceKey();
-        QCOMPARE(text(), QStringLiteral("\n"));
-        backspaceKey();
-        QCOMPARE(text(), QString());
-
-        // A document holding nothing but spaces is a blank line as well, and
-        // the spaces are text: they must still be there at the end of it.
-        load(QStringLiteral("   "), 3);
-        returnKey();
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("   \n\n"));
-        backspaceKey();
-        backspaceKey();
-        QCOMPARE(text(), QStringLiteral("   "));
-
-        // Return at the very head of a document writes both breaks, since
-        // the paragraph below it is not blank, and one Backspace takes them.
-        load(QStringLiteral("two"), 0);
-        returnKey();
-        QCOMPARE(text(), QStringLiteral("\n\ntwo"));
-        backspaceKey();
-        QCOMPARE(text(), QStringLiteral("two"));
-        QCOMPARE(caret(), 0);
-
-        // Spaces left on the line above a break do not make the break any
-        // less of one: Return between them and the paragraph below wrote
-        // both of these, so Backspace still takes both.
-        load(QStringLiteral("one\n  \n\ntwo"), 8);
-        backspaceKey();
-        QCOMPARE(text(), QStringLiteral("one\n  two"));
-        QCOMPARE(caret(), 6);
     }
 
     void translatorFallsBackToEnglish() {
@@ -3920,6 +2730,8 @@ private slots:
         QVERIFY(editor);
         QObject *viewport = editor->parent();
         QVERIFY(viewport);
+        // The editor alone, as with the PDF put away.
+        window->setProperty("pdfOpen", false);
 
         // A resize reaches the window through its platform window, so the
         // bindings only see the new width once the events are delivered.
@@ -4027,7 +2839,7 @@ private slots:
         QTemporaryDir saveDirectory;
         QVERIFY(saveDirectory.isValid());
 
-        const QString savedPath = saveDirectory.filePath(QStringLiteral("first.md"));
+        const QString savedPath = saveDirectory.filePath(QStringLiteral("first.tex"));
         Backend savedDocument;
         savedDocument.saveAs(QUrl::fromLocalFile(savedPath));
 
@@ -4040,7 +2852,7 @@ private slots:
         QCOMPARE(QFileInfo(suggestedUrl.toLocalFile()).absolutePath(),
                  saveDirectory.path());
         QCOMPARE(QFileInfo(suggestedUrl.toLocalFile()).fileName(),
-                 QStringLiteral("Untitled.md"));
+                 QStringLiteral("Untitled.tex"));
 
         QSettings().setValue(QStringLiteral("file/lastSaveDirectory"),
                              saveDirectory.filePath(QStringLiteral("missing")));
@@ -4795,14 +3607,12 @@ private slots:
 
 private:
     // The character formats the highlighter gives a single line of text.
-    static QList<QTextCharFormat> highlightedFormats(const QString &text, int caret = -1) {
+    static QList<QTextCharFormat> highlightedFormats(const QString &text) {
         QTextDocument document;
         document.setPlainText(text);
-        MarkdownHighlighter highlighter(&document);
+        LatexHighlighter highlighter(&document);
         highlighter.setTheme(true, "#101010", "#eeeeee", "#5584aa", "#23372b");
         highlighter.rehighlight();
-        if (caret >= 0)
-            highlighter.setCaret(caret);
         QList<QTextCharFormat> formats(text.length());
         for (const auto &range : document.firstBlock().layout()->formats()) {
             for (int i = range.start; i < range.start + range.length; ++i)

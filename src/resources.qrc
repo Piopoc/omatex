@@ -11,8 +11,8 @@
         <file alias="EditorMutations.js">EditorMutations.js</file>
         <file alias="SlashCommands.js">SlashCommands.js</file>
         <file alias="SlashMenu.qml">SlashMenu.qml</file>
-        <file alias="PreviewPane.qml">PreviewPane.qml</file>
         <file alias="TerminalPane.qml">TerminalPane.qml</file>
+        <file alias="PdfPane.qml">PdfPane.qml</file>
         <file alias="FileTree.qml">FileTree.qml</file>
         <file alias="GitPanel.qml">GitPanel.qml</file>
         <file alias="fonts/IBMPlexMono-Regular.ttf">../fonts/IBMPlexMono-Regular.ttf</file>

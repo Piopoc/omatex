@@ -42,8 +42,7 @@
 #include <cmath>
 #include <iterator>
 
-#include "markdownhighlighter.h"
-#include "markdownrender.h"
+#include "latexhighlighter.h"
 
 constexpr qreal typoraLineHeightPercent = 140;
 
@@ -286,7 +285,7 @@ void Backend::setParentWindow(QWindow *window) {
 
 // The name an untitled document goes by, which a save suggests too.
 QString Backend::untitledName() {
-    return tr("Untitled") + QStringLiteral(".md");
+    return tr("Untitled") + QStringLiteral(".tex");
 }
 
 void Backend::retranslate() {
@@ -356,7 +355,7 @@ void Backend::setTextZoom(qreal zoom) {
 void Backend::attachDocument(QObject *textDocument) {
     auto *quickDocument = qobject_cast<QQuickTextDocument *>(textDocument);
     if (!quickDocument || !quickDocument->textDocument()) {
-        setStatus(tr("Could not attach the Markdown renderer."));
+        setStatus(tr("Could not attach the LaTeX highlighter."));
         return;
     }
 
@@ -372,10 +371,9 @@ void Backend::attachDocument(QObject *textDocument) {
 
     m_document = quickDocument->textDocument();
     m_lastDocumentText = currentDocumentText();
-    m_highlighter = new MarkdownHighlighter(m_document);
+    m_highlighter = new LatexHighlighter(m_document);
     m_highlighter->setTheme(m_darkMode, m_themeBackground, m_themeForeground, m_themeAccent,
                             m_themePanelBackground, m_themeMath);
-    m_highlighter->setCaret(m_caretPosition);
 
     connect(m_document, &QTextDocument::contentsChange, this,
             [this](int position, int, int charsAdded) {
@@ -470,7 +468,7 @@ void Backend::discardRecovery() {
     suspendAutoSave();
 }
 
-// A file named on the command line need not exist yet: `omatex new.md`
+// A file named on the command line need not exist yet: `omatex new.tex`
 // starts a blank document that the first save writes to that path. Opening
 // from the file picker or reloading still requires the file to be there.
 void Backend::openOrStartFile(const QUrl &requestedUrl) {
@@ -538,29 +536,6 @@ QFont Backend::printFont(const QFont &editorFont, qreal screenDpi) {
     return font;
 }
 
-void Backend::printDocument() {
-    if (!m_document) {
-        setStatus(tr("There is no document to print."));
-        return;
-    }
-
-    QPrinter printer(QPrinter::HighResolution);
-    QPrintDialog dialog(&printer);
-    dialog.setWindowTitle(tr("Print %1").arg(fileName()));
-    dialog.winId();
-    if (dialog.windowHandle() && m_parentWindow)
-        dialog.windowHandle()->setTransientParent(m_parentWindow);
-
-    if (dialog.exec() == QDialog::Accepted) {
-        QTextDocument rendered;
-        const QScreen *screen = m_parentWindow ? m_parentWindow->screen()
-                                               : QGuiApplication::primaryScreen();
-        rendered.setDefaultFont(printFont(m_document->defaultFont(),
-                                          screen ? screen->logicalDotsPerInchY() : 0.0));
-        rendered.setMarkdown(currentDocumentText());
-        rendered.print(&printer);
-    }
-}
 
 void Backend::newWindow() {
     const bool started = QProcess::startDetached(QCoreApplication::applicationFilePath(),
@@ -569,50 +544,9 @@ void Backend::newWindow() {
         setStatus(tr("Could not open a new window."));
 }
 
-void Backend::copyAsHtml() {
-    QTextDocument rendered;
-    rendered.setMarkdown(currentDocumentText());
 
-    // Drop Qt's fixed fonts and margins from the body and blocks, so the pasted
-    // text takes on the destination's own typeface and paragraph spacing.
-    QString html = rendered.toHtml();
-    static const QRegularExpression blockStyle(
-        QStringLiteral("<(body|p|h[1-6]|ul|ol|li)\\s+style=\"[^\"]*\""));
-    html.replace(blockStyle, QStringLiteral("<\\1"));
 
-    auto *mimeData = new QMimeData;
-    mimeData->setHtml(html);
-    mimeData->setText(rendered.toPlainText());
-    QGuiApplication::clipboard()->setMimeData(mimeData);
-    setStatus(tr("Copied as HTML."));
-}
 
-QString Backend::previewBody() const {
-    return MarkdownRender::bodyHtml(currentDocumentText());
-}
-
-QString Backend::previewHtml(int fontPixelSize) const {
-    MarkdownRender::Style style;
-    style.background = m_themeBackground;
-    style.foreground = m_themeForeground;
-    style.accent = m_themeAccent;
-    style.panel = m_themePanelBackground;
-    style.muted = m_darkMode ? QStringLiteral("#909191") : QStringLiteral("#aeb1b5");
-    style.math = m_themeMath;
-    style.fontFamily = m_editorFont;
-    style.fontPixelSize = fontPixelSize;
-    style.columnChars = m_columnChars;
-    return MarkdownRender::page(previewBody(), style, MarkdownRender::mathJaxUrl());
-}
-
-QUrl Backend::previewBaseUrl() const {
-    // The trailing slash makes the folder, not the file, what relative
-    // paths resolve against.
-    const QString folder = m_fileUrl.isLocalFile()
-        ? QFileInfo(m_fileUrl.toLocalFile()).absolutePath()
-        : QDir::homePath();
-    return QUrl::fromLocalFile(folder + QLatin1Char('/'));
-}
 
 void Backend::cycleColumnWidth() {
     const auto current = std::find(std::begin(columnWidthSteps), std::end(columnWidthSteps),
@@ -652,24 +586,33 @@ QVariantList Backend::parseSnippets(const QByteArray &json) {
 QVariantList Backend::snippets() const {
     // {{cursor}} is where the caret lands; {{date}} and {{time}} are now.
     static const QByteArray builtIn = R"JSON([
-      {"trigger": "math",    "label": "Inline math",        "body": "${{cursor}}$"},
-      {"trigger": "eq",      "label": "Display equation",   "body": "$$\n{{cursor}}\n$$"},
-      {"trigger": "frac",    "label": "Fraction",           "body": "\\frac{{{cursor}}}{}"},
-      {"trigger": "sum",     "label": "Sum",                "body": "\\sum_{i=1}^{n} {{cursor}}"},
-      {"trigger": "int",     "label": "Integral",           "body": "\\int_{a}^{b} {{cursor}} \\, dx"},
-      {"trigger": "lim",     "label": "Limit",              "body": "\\lim_{x \\to {{cursor}}} "},
-      {"trigger": "align",   "label": "Aligned equations",  "body": "$$\n\\begin{aligned}\n{{cursor}} &= \\\\\n &= \n\\end{aligned}\n$$"},
-      {"trigger": "matrix",  "label": "Matrix",             "body": "\\begin{pmatrix}\n{{cursor}} & \\\\\n & \n\\end{pmatrix}"},
-      {"trigger": "cases",   "label": "Cases",              "body": "\\begin{cases}\n{{cursor}} & \\text{if } \\\\\n & \\text{otherwise}\n\\end{cases}"},
-      {"trigger": "table",   "label": "Table",              "body": "| {{cursor}} |  |\n| --- | --- |\n|  |  |"},
-      {"trigger": "code",    "label": "Code block",         "body": "```{{cursor}}\n\n```"},
-      {"trigger": "todo",    "label": "Task",               "body": "- [ ] {{cursor}}"},
-      {"trigger": "quote",   "label": "Quote",              "body": "> {{cursor}}"},
-      {"trigger": "link",    "label": "Link",               "body": "[{{cursor}}]()"},
-      {"trigger": "image",   "label": "Image",              "body": "![{{cursor}}]()"},
-      {"trigger": "hr",      "label": "Divider",            "body": "---\n{{cursor}}"},
-      {"trigger": "date",    "label": "Today's date",       "body": "{{date}}"},
-      {"trigger": "now",     "label": "Date and time",      "body": "{{date}} {{time}}"}
+      {"trigger": "doc",      "label": "New document",       "body": "\\documentclass[11pt]{article}\n\\usepackage[utf8]{inputenc}\n\\usepackage[T1]{fontenc}\n\\usepackage{amsmath, amssymb}\n\\usepackage{graphicx}\n\\usepackage{hyperref}\n\n\\title{{{cursor}}}\n\\author{}\n\\date{\\today}\n\n\\begin{document}\n\\maketitle\n\n\n\\end{document}\n"},
+      {"trigger": "sec",      "label": "Section",            "body": "\\section{{{cursor}}}\n"},
+      {"trigger": "sub",      "label": "Subsection",         "body": "\\subsection{{{cursor}}}\n"},
+      {"trigger": "ssub",     "label": "Subsubsection",      "body": "\\subsubsection{{{cursor}}}\n"},
+      {"trigger": "math",     "label": "Inline math",        "body": "${{cursor}}$"},
+      {"trigger": "eq",       "label": "Equation",           "body": "\\begin{equation}\n  {{cursor}}\n\\end{equation}"},
+      {"trigger": "eqs",      "label": "Unnumbered equation","body": "\\[\n  {{cursor}}\n\\]"},
+      {"trigger": "align",    "label": "Aligned equations",  "body": "\\begin{align}\n  {{cursor}} &= \\\\\n  &= \n\\end{align}"},
+      {"trigger": "frac",     "label": "Fraction",           "body": "\\frac{{{cursor}}}{}"},
+      {"trigger": "sum",      "label": "Sum",                "body": "\\sum_{i=1}^{n} {{cursor}}"},
+      {"trigger": "int",      "label": "Integral",           "body": "\\int_{a}^{b} {{cursor}} \\, dx"},
+      {"trigger": "lim",      "label": "Limit",              "body": "\\lim_{x \\to {{cursor}}} "},
+      {"trigger": "matrix",   "label": "Matrix",             "body": "\\begin{pmatrix}\n  {{cursor}} & \\\\\n  & \n\\end{pmatrix}"},
+      {"trigger": "cases",    "label": "Cases",              "body": "\\begin{cases}\n  {{cursor}} & \\text{if } \\\\\n  & \\text{otherwise}\n\\end{cases}"},
+      {"trigger": "item",     "label": "Bulleted list",      "body": "\\begin{itemize}\n  \\item {{cursor}}\n\\end{itemize}"},
+      {"trigger": "enum",     "label": "Numbered list",      "body": "\\begin{enumerate}\n  \\item {{cursor}}\n\\end{enumerate}"},
+      {"trigger": "fig",      "label": "Figure",             "body": "\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{{{cursor}}}\n  \\caption{}\n  \\label{fig:}\n\\end{figure}"},
+      {"trigger": "table",    "label": "Table",              "body": "\\begin{table}[htbp]\n  \\centering\n  \\begin{tabular}{lll}\n    \\hline\n    {{cursor}} &  &  \\\\\n    \\hline\n     &  &  \\\\\n    \\hline\n  \\end{tabular}\n  \\caption{}\n  \\label{tab:}\n\\end{table}"},
+      {"trigger": "code",     "label": "Code listing",       "body": "\\begin{verbatim}\n{{cursor}}\n\\end{verbatim}"},
+      {"trigger": "begin",    "label": "Environment",        "body": "\\begin{{{cursor}}}\n\n\\end{}"},
+      {"trigger": "bf",       "label": "Bold",               "body": "\\textbf{{{cursor}}}"},
+      {"trigger": "it",       "label": "Italic",             "body": "\\emph{{{cursor}}}"},
+      {"trigger": "ref",      "label": "Reference",          "body": "\\ref{{{cursor}}}"},
+      {"trigger": "cite",     "label": "Citation",           "body": "\\cite{{{cursor}}}"},
+      {"trigger": "link",     "label": "Link",               "body": "\\href{{{cursor}}}{}"},
+      {"trigger": "foot",     "label": "Footnote",           "body": "\\footnote{{{cursor}}}"},
+      {"trigger": "date",     "label": "Today's date",       "body": "{{date}}"}
     ])JSON";
     QVariantList merged = parseSnippets(builtIn);
 
@@ -763,58 +706,8 @@ bool Backend::editorTextChanged() {
 
 void Backend::setCaretPosition(int position) {
     m_caretPosition = position;
-    if (m_highlighter)
-        m_highlighter->setCaret(position);
 }
 
-// The emphasis span of the marker's kind that the caret sits in or against,
-// in document positions, so a toggle with nothing selected can act on it.
-QVariantMap Backend::emphasisSpanAt(int position, const QString &marker) const {
-    if (!m_document)
-        return {};
-
-    const int clamped = qBound(0, position, m_document->characterCount() - 1);
-    const QTextBlock block = m_document->findBlock(clamped);
-    if (!block.isValid() || block.userState() >= MarkdownHighlighter::InsideFence
-            || block.previous().userState() >= MarkdownHighlighter::InsideFence)
-        return {};
-
-    using Kind = MarkdownHighlighter::InlineKind;
-    const Kind kind = marker == QStringLiteral("**") ? Kind::Bold
-        : marker == QStringLiteral("~~")              ? Kind::Strikethrough
-                                                      : Kind::Italic;
-    const int offset = clamped - block.position();
-    const QList<MarkdownHighlighter::InlineMarkup> markup =
-        MarkdownHighlighter::inlineMarkup(block.text());
-    for (const auto &item : markup) {
-        const int start = item.markers[0].start;
-        const int end = item.markers[1].start + item.markers[1].length;
-        if (item.kind != kind || offset < start || offset > end)
-            continue;
-        // The visible text ends before the chain of nested emphasis closing
-        // with it, as the italic "*" inside "***word***".
-        const int contentEnd = item.content.start + item.content.length;
-        int textEnd = contentEnd;
-        for (bool moved = true; moved;) {
-            moved = false;
-            for (const auto &nested : markup) {
-                const auto &closing = nested.markers[1];
-                if (closing.start >= item.content.start && closing.length > 0
-                        && closing.start + closing.length == textEnd) {
-                    textEnd = closing.start;
-                    moved = true;
-                }
-            }
-        }
-        const int base = block.position();
-        return {{QStringLiteral("start"), base + start},
-                {QStringLiteral("end"), base + end},
-                {QStringLiteral("contentStart"), base + item.content.start},
-                {QStringLiteral("contentEnd"), base + contentEnd},
-                {QStringLiteral("textEnd"), base + textEnd}};
-    }
-    return {};
-}
 
 QString Backend::linkUrlAt(int position) const {
     if (!m_document)
@@ -825,12 +718,7 @@ QString Backend::linkUrlAt(int position) const {
     if (!block.isValid())
         return {};
 
-    // Fenced code is literal, so nothing in it is a link.
-    if (block.userState() >= MarkdownHighlighter::InsideFence
-            || block.previous().userState() >= MarkdownHighlighter::InsideFence)
-        return {};
-
-    return MarkdownHighlighter::linkUrlAt(block.text(), clamped - block.position());
+    return LatexHighlighter::urlAt(block.text(), clamped - block.position());
 }
 
 int Backend::cursorPositionStep(int position, int direction) const
@@ -892,7 +780,7 @@ QVariantList Backend::searchMatches(const QString &query) const {
     QVariantList matches;
     if (query.isEmpty())
         return matches;
-    for (const int start : MarkdownHighlighter::findMatches(currentDocumentText(), query))
+    for (const int start : LatexHighlighter::findMatches(currentDocumentText(), query))
         matches.append(start);
     return matches;
 }
@@ -915,7 +803,7 @@ void Backend::replaceRange(int start, int end, const QString &text) {
 void Backend::replaceAll(const QString &query, const QString &replacement) {
     if (!m_document || query.isEmpty())
         return;
-    const QList<int> matches = MarkdownHighlighter::findMatches(currentDocumentText(), query);
+    const QList<int> matches = LatexHighlighter::findMatches(currentDocumentText(), query);
     if (matches.isEmpty())
         return;
 
@@ -937,29 +825,6 @@ void Backend::replaceAll(const QString &query, const QString &replacement) {
     cursor.endEditBlock();
 }
 
-// A block's state says what follows its line, so a fence line itself is only
-// code on its inner side: past an opening fence's backticks or tildes, or anywhere
-// before the end of a closing one.
-bool Backend::insideFence(int position) const {
-    if (!m_document)
-        return false;
-    const int clamped = qBound(0, position, m_document->characterCount() - 1);
-    const QTextBlock block = m_document->findBlock(clamped);
-    if (!block.isValid())
-        return false;
-    const bool opensOrContinues = block.userState() >= MarkdownHighlighter::InsideFence;
-    const bool afterOpening = block.previous().userState() >= MarkdownHighlighter::InsideFence;
-    const int offset = clamped - block.position();
-    if (opensOrContinues && !afterOpening) {
-        const int fence = block.userState() - MarkdownHighlighter::InsideFence;
-        const int length = fence / 2 + 3;
-        const QChar marker = fence % 2 ? QLatin1Char('~') : QLatin1Char('`');
-        return offset >= block.text().indexOf(marker) + length;
-    }
-    if (afterOpening && !opensOrContinues)
-        return offset < block.text().length();
-    return opensOrContinues;
-}
 
 QVariantMap Backend::windowGeometry() const {
     QSettings settings;
@@ -1038,7 +903,7 @@ void Backend::documentFontChanged() {
 
 void Backend::loadDocumentText(const QString &text) {
     if (!m_document) {
-        setStatus(tr("Could not attach the Markdown renderer."));
+        setStatus(tr("Could not attach the LaTeX highlighter."));
         return;
     }
 
@@ -1073,6 +938,8 @@ void Backend::setFileUrl(const QUrl &url) {
     m_fileUrl = url;
     emit fileUrlChanged();
     updateTreeRoot();
+    m_build.setSourceFile(url.isLocalFile() ? url.toLocalFile() : QString());
+    m_build.request();
 }
 
 void Backend::setModified(bool modified) {
@@ -1137,6 +1004,7 @@ void Backend::saveTo(const QUrl &url) {
     setStatus(tr("Saved %1").arg(fileName()));
     clearRecovery();
     emit saveSucceeded();
+    m_build.request();
 }
 
 void Backend::scheduleRecovery() {
@@ -1538,14 +1406,21 @@ int Backend::countWords(const QString &text) {
 }
 
 QString Backend::suggestedFileName(const QString &text) {
-    QString name = text.section(QLatin1Char('\n'), 0, 0).trimmed();
+    // A document's first line is most often \documentclass, so its title
+    // names it, or failing that a first line of plain text.
+    static const QRegularExpression title(QStringLiteral("\\\\title\\{([^}\\n]*)\\}"));
+    const QRegularExpressionMatch titled = title.match(text);
+    QString name = titled.hasMatch() ? titled.captured(1).trimmed()
+                                     : text.section(QLatin1Char('\n'), 0, 0).trimmed();
+    if (name.startsWith(QLatin1Char('\\')) || name.startsWith(QLatin1Char('%')))
+        name.clear();
     name.replace(QRegularExpression(QStringLiteral("[/\\x00-\\x1f\\x7f]")),
                  QStringLiteral("-"));
     name = name.left(120).trimmed();
     if (name.isEmpty() || name == QStringLiteral(".") || name == QStringLiteral(".."))
         name = tr("Untitled");
-    if (!name.endsWith(QStringLiteral(".md"), Qt::CaseInsensitive))
-        name += QStringLiteral(".md");
+    if (!name.endsWith(QStringLiteral(".tex"), Qt::CaseInsensitive))
+        name += QStringLiteral(".tex");
     return name;
 }
 
@@ -1750,9 +1625,10 @@ QString Backend::terminalFont() const {
 }
 
 bool Backend::opensHere(const QString &path) const {
-    static const QStringList suffixes{QStringLiteral("md"), QStringLiteral("markdown"),
-                                      QStringLiteral("mdown"), QStringLiteral("mkd"),
-                                      QStringLiteral("txt"), QStringLiteral("text")};
+    static const QStringList suffixes{QStringLiteral("tex"), QStringLiteral("bib"),
+                                      QStringLiteral("sty"), QStringLiteral("cls"),
+                                      QStringLiteral("bst"), QStringLiteral("ltx"),
+                                      QStringLiteral("md"), QStringLiteral("txt")};
     return suffixes.contains(QFileInfo(path).suffix().toLower());
 }
 
@@ -1899,4 +1775,25 @@ void Backend::writeTerminalScheme() {
         file.write(scheme.toUtf8());
         file.commit();
     }
+}
+
+// Verbatim text, an environment or \verb, is literal: no snippets or
+// automatic \end in it.
+bool Backend::insideVerbatim(int position) const {
+    if (!m_document)
+        return false;
+    const int clamped = qBound(0, position, m_document->characterCount() - 1);
+    const QTextBlock block = m_document->findBlock(clamped);
+    if (!block.isValid())
+        return false;
+    int state = block.previous().isValid() ? block.previous().userState() : 0;
+    const int offset = clamped - block.position();
+    const QList<LatexHighlighter::Token> tokens = LatexHighlighter::tokens(block.text(), state);
+    for (const LatexHighlighter::Token &token : tokens) {
+        if (token.kind == LatexHighlighter::Kind::Verbatim
+                && offset >= token.start && offset <= token.start + token.length)
+            return true;
+    }
+    // A line that opens verbatim and stops short holds it from its end on.
+    return LatexHighlighter::isVerbatim(state) && offset >= block.text().size();
 }

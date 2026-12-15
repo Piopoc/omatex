@@ -9,7 +9,6 @@
 #include <QUrl>
 #include <QWindow>
 #include <QFile>
-#include <QtWebEngineQuick/qtwebenginequickglobal.h>
 
 #include "backend.h"
 #include "cli.h"
@@ -22,9 +21,6 @@ int main(int argc, char *argv[]) {
     if (const std::optional<int> exitCode = Cli::handleArguments(argc, argv))
         return *exitCode;
 
-    // The preview is a web page, and the web engine has to be set up before
-    // the application exists, or it cannot share the window's GPU context.
-    QtWebEngineQuick::initialize();
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("omatex"));
     app.setDesktopFileName(QStringLiteral("omatex"));
@@ -35,7 +31,6 @@ int main(int argc, char *argv[]) {
     QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/IBMPlexMono-Bold.ttf"));
     QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/IBMPlexMono-BoldItalic.ttf"));
     app.setOrganizationName(QStringLiteral("omatex"));
-    app.setOrganizationDomain(QStringLiteral("omacom.io"));
 
     QQuickStyle::setStyle(QStringLiteral("Material"));
 
