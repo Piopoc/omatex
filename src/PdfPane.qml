@@ -14,6 +14,14 @@ Item {
     property int revision: 0
     property string buildState: "idle"
     property var errors: []
+    // Errors, then warnings and bad boxes: {file, line, message, severity}.
+    property var issues: []
+    property int warningCount: 0
+    property color warningColor: "#e5c07b"
+    // The box SyncTeX found for the caret, {page, x, y, width, height} in
+    // points, shown for a moment.
+    property var highlight: null
+    property bool issuesOpen: false
     property bool hasFile: false
     property real textScale: 1
     property real scrollFactor: 2
@@ -37,6 +45,35 @@ Item {
     readonly property real scale: zoom > 0 ? zoom : fitScale
 
     signal errorActivated(var error)
+    // Ctrl+click or double click on a page, in points from its top left.
+    signal inverseRequested(int page, real x, real y)
+
+    function issueColor(severity) {
+        return severity === "error" ? errorColor : severity === "warning" ? warningColor : mutedColor;
+    }
+
+    // Where a page starts in the list, all pages before it laid end to end.
+    function pageTop(page) {
+        var top = 0;
+        for (var i = 0; i < page && i < shown.pageCount; ++i)
+            top += Math.round(shown.pagePointSize(i).height * scale) + view.spacing;
+        return top;
+    }
+
+    // Brings a SyncTeX box into view, a third of the way down, and marks it.
+    function showBox(box) {
+        if (!ready || !box || box.page === undefined)
+            return;
+        var y = pageTop(box.page) + box.y * scale;
+        view.contentY = view.originY + Math.max(0, y - view.height / 3);
+        view.returnToBounds();
+        var pageWidth = shown.pagePointSize(box.page).width * scale;
+        var x = (view.contentWidth - pageWidth) / 2 + box.x * scale;
+        if (x < view.contentX || x + box.width * scale > view.contentX + view.width)
+            view.contentX = Math.max(0, Math.min(view.contentWidth - view.width, x - pane.margin));
+        highlight = box;
+        highlightFade.restart();
+    }
 
     function scaledSize(pixels) {
         return Math.max(1, Math.round(pixels * textScale));
@@ -47,7 +84,9 @@ Item {
     }
 
     function reload() {
-        if (!hasSource) {
+        // Reads source itself: onSourceChanged can run before hasSource,
+        // a binding on source, has caught up with it.
+        if (source.toString().length === 0) {
             first.source = "";
             second.source = "";
             return;
@@ -132,7 +171,8 @@ Item {
             height: 8
             radius: 4
             color: pane.buildState === "failed" ? pane.errorColor
-                 : pane.buildState === "running" ? pane.accentColor : pane.mutedColor
+                 : pane.buildState === "running" ? pane.accentColor
+                 : pane.warningCount > 0 ? pane.warningColor : pane.mutedColor
             opacity: pane.buildState === "idle" ? 0.4 : 1
             SequentialAnimation on opacity {
                 running: pane.buildState === "running"
@@ -153,18 +193,28 @@ Item {
             elide: Text.ElideRight
             font.family: pane.fontFamily
             font.pixelSize: pane.scaledSize(12)
-            color: pane.buildState === "failed" ? pane.errorColor : pane.mutedColor
-            text: pane.buildState === "running" ? qsTr("Compiling…")
-                : pane.buildState === "failed" && pane.errors.length > 0
-                    ? qsTr("%n errors", "", pane.errors.length) + " — " + pane.errors[0].message
-                : pane.buildState === "succeeded" ? qsTr("PDF up to date")
-                : ""
+            color: pane.errors.length > 0 && pane.buildState !== "running" ? pane.errorColor
+                 : pane.warningCount > 0 && pane.buildState !== "running" ? pane.warningColor
+                 : pane.mutedColor
+            text: {
+                if (pane.buildState === "running")
+                    return qsTr("Compiling…");
+                var parts = [];
+                if (pane.errors.length > 0)
+                    parts.push(qsTr("%n errors", "", pane.errors.length));
+                if (pane.warningCount > 0)
+                    parts.push(qsTr("%n warnings", "", pane.warningCount));
+                if (parts.length === 0)
+                    return pane.buildState === "succeeded" ? qsTr("PDF up to date") : "";
+                var first = pane.issues.length > 0 ? " — " + pane.issues[0].message : "";
+                return (pane.issuesOpen ? "▾ " : "▸ ") + parts.join(", ") + (pane.issuesOpen ? "" : first);
+            }
 
             MouseArea {
                 anchors.fill: parent
-                enabled: pane.buildState === "failed" && pane.errors.length > 0
+                enabled: pane.issues.length > 0
                 cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                onClicked: pane.errorActivated(pane.errors[0])
+                onClicked: pane.issuesOpen = !pane.issuesOpen
             }
         }
 
@@ -256,6 +306,22 @@ Item {
                 height: page.height
                 color: "white"
 
+                // Ctrl+click or a double click asks where this came from.
+                TapHandler {
+                    acceptedModifiers: Qt.ControlModifier
+                    onTapped: function(point) {
+                        pane.inverseRequested(page.index, point.position.x / pane.scale,
+                                              point.position.y / pane.scale);
+                    }
+                }
+                TapHandler {
+                    acceptedModifiers: Qt.NoModifier
+                    onDoubleTapped: function(point) {
+                        pane.inverseRequested(page.index, point.position.x / pane.scale,
+                                              point.position.y / pane.scale);
+                    }
+                }
+
                 PdfPageImage {
                     anchors.fill: parent
                     document: pane.shown
@@ -266,6 +332,20 @@ Item {
                     cache: false
                     sourceSize.width: Math.round(paper.width * Screen.devicePixelRatio)
                     sourceSize.height: Math.round(paper.height * Screen.devicePixelRatio)
+                }
+
+                Rectangle {
+                    readonly property var box: pane.highlight
+                    visible: box !== null && box.page === page.index
+                    x: visible ? box.x * pane.scale - 3 : 0
+                    y: visible ? box.y * pane.scale - 3 : 0
+                    width: visible ? box.width * pane.scale + 6 : 0
+                    height: visible ? box.height * pane.scale + 6 : 0
+                    radius: 3
+                    color: Qt.alpha(pane.accentColor, 0.18)
+                    border.color: pane.accentColor
+                    border.width: 2
+                    opacity: highlightFade.running ? 1 - highlightFade.progress : 0
                 }
             }
         }
@@ -290,6 +370,104 @@ Item {
                 var right = Math.max(0, view.contentWidth - view.width);
                 view.contentX = Math.max(0, Math.min(right, view.contentX - dx));
                 wheel.accepted = true;
+            }
+        }
+    }
+
+    // The mark on a SyncTeX box fades over two seconds.
+    Timer {
+        id: highlightFade
+        property real progress: 0
+        property real started: 0
+        interval: 30
+        repeat: true
+        onRunningChanged: if (running) { started = Date.now(); progress = 0; }
+        onTriggered: {
+            progress = Math.min(1, (Date.now() - started) / 2200);
+            if (progress >= 1)
+                stop();
+        }
+    }
+
+    // Every problem of the last build, under the header.
+    Rectangle {
+        id: issuePanel
+        objectName: "issuePanel"
+        anchors.top: header.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.leftMargin: 1
+        height: Math.min(issueList.contentHeight + 12, pane.height * 0.45)
+        visible: pane.issuesOpen && pane.issues.length > 0
+        color: pane.panelColor
+        border.color: pane.borderColor
+
+        ListView {
+            id: issueList
+            anchors.fill: parent
+            anchors.margins: 6
+            clip: true
+            model: pane.issues
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+            delegate: Rectangle {
+                id: row
+                required property var modelData
+                width: ListView.view.width
+                height: Math.max(pane.scaledSize(24), message.implicitHeight + 8)
+                radius: 4
+                color: rowHover.hovered ? Qt.alpha(pane.textColor, 0.06) : "transparent"
+
+                Rectangle {
+                    id: dot
+                    x: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 7
+                    height: 7
+                    radius: 3.5
+                    color: pane.issueColor(row.modelData.severity)
+                }
+
+                Label {
+                    id: place
+                    anchors.left: dot.right
+                    anchors.leftMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: pane.scaledSize(120)
+                    elide: Text.ElideMiddle
+                    textFormat: Text.PlainText
+                    color: pane.mutedColor
+                    font.family: pane.fontFamily
+                    font.pixelSize: pane.scaledSize(11)
+                    text: row.modelData.file.split("/").pop()
+                          + (row.modelData.line > 0 ? ":" + row.modelData.line : "")
+                }
+
+                Label {
+                    id: message
+                    anchors.left: place.right
+                    anchors.leftMargin: 8
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    color: pane.textColor
+                    font.family: pane.fontFamily
+                    font.pixelSize: pane.scaledSize(12)
+                    text: row.modelData.message
+                }
+
+                HoverHandler {
+                    id: rowHover
+                    cursorShape: Qt.PointingHandCursor
+                }
+                TapHandler {
+                    onTapped: pane.errorActivated(row.modelData)
+                }
             }
         }
     }

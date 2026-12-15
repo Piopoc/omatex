@@ -24,6 +24,11 @@
     "many": "%n nello stage",
     "other": "%n nello stage"
   },
+  "%n warnings": {
+    "one": "%n avviso",
+    "many": "%n avvisi",
+    "other": "%n avvisi"
+  },
   "%n Words": {
     "one": "%n parola",
     "many": "%n parole",
@@ -71,6 +76,7 @@
   "Git Commands": "Comandi git",
   "Give up the merge and go back": "Annulla il merge e torna indietro",
   "Go back to the previous branch": "Torna al branch precedente",
+  "Go from the PDF to the Source": "Dal PDF al Sorgente",
   "Increase Text Size": "Aumenta dimensione del testo",
   "Insert Snippet": "Inserisci snippet",
   "Italic": "Corsivo",
@@ -87,6 +93,8 @@
   "Next Match in Find": "Risultato successivo della ricerca",
   "No PDF yet": "Ancora nessun PDF",
   "Not a git repository": "Non è un repository git",
+  "Nothing in the PDF for this line yet": "Questa riga non ha ancora nulla nel PDF",
+  "Nothing in the source for this place": "Nessuna riga del sorgente per questo punto",
   "Only local files can be opened.": "Si possono aprire solo file locali.",
   "Only local files can be saved.": "Si possono salvare solo file locali.",
   "Open": "Apri",
@@ -123,6 +131,7 @@
   "Shortcuts": "Scorciatoie",
   "Show or Hide the PDF": "Mostra/nascondi il PDF",
   "Show recent history": "Mostra la cronologia recente",
+  "Show the Caret in the PDF": "Mostra il Cursore nel PDF",
   "Show the state of the repository": "Mostra lo stato del repository",
   "Stage every change": "Aggiungi tutte le modifiche allo stage",
   "Stage this file": "Aggiungi questo file allo stage",

@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QProcessEnvironment>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSet>
@@ -73,6 +74,7 @@ void LatexBuild::setSourceFile(const QString &path) {
         return;
     m_mainFile = main;
     m_errors.clear();
+    m_issues.clear();
     emit mainFileChanged();
     emit pdfChanged();
     setState(QStringLiteral("idle"));
@@ -107,6 +109,10 @@ void LatexBuild::compile() {
     m_process = process;
     process->setWorkingDirectory(info.absolutePath());
     process->setProcessChannelMode(QProcess::MergedChannels);
+    // An unwrapped log keeps each message, and each file path, on one line.
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("max_print_line"), QStringLiteral("10000"));
+    process->setProcessEnvironment(environment);
     connect(process, &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus status) {
         finish(exitCode, status != QProcess::NormalExit);
     });
@@ -130,15 +136,23 @@ void LatexBuild::finish(int exitCode, bool crashed) {
     const QString directory = main.absolutePath();
     const QString log = readText(directory + QStringLiteral("/.omatex/") + main.completeBaseName()
                                  + QStringLiteral(".log"), 8 << 20);
-    m_errors = parseErrors(log, directory);
+    m_issues = parseLog(log, directory, m_mainFile);
+    m_errors.clear();
+    for (const QVariant &issue : std::as_const(m_issues)) {
+        if (issue.toMap().value(QStringLiteral("severity")) == QLatin1String("error"))
+            m_errors.append(issue);
+    }
     if (m_errors.isEmpty() && (crashed || exitCode != 0)) {
         // latexmk itself failed: missing, or stopped before TeX could say why.
         const QString reason = exitCode == -1
             ? tr("latexmk could not be started; is TeX Live installed?")
             : output.trimmed().section(QLatin1Char('\n'), -1);
-        m_errors.append(QVariantMap{{QStringLiteral("file"), m_mainFile},
-                                    {QStringLiteral("line"), 0},
-                                    {QStringLiteral("message"), reason}});
+        const QVariantMap failure{{QStringLiteral("file"), m_mainFile},
+                                  {QStringLiteral("line"), 0},
+                                  {QStringLiteral("message"), reason},
+                                  {QStringLiteral("severity"), QStringLiteral("error")}};
+        m_errors.append(failure);
+        m_issues.prepend(failure);
     }
 
     const QUrl pdf = pdfUrl();
@@ -246,4 +260,192 @@ QVariantList LatexBuild::parseErrors(const QString &log, const QString &director
                                   {QStringLiteral("message"), message}});
     }
     return errors;
+}
+
+QVariantList LatexBuild::parseLog(const QString &log, const QString &directory,
+                                  const QString &mainFile) {
+    static const QRegularExpression fileLineError(
+        QStringLiteral("^(.+?\\.(?:tex|sty|cls|bib|ltx|dtx|bbl|aux)):(\\d+): (.*)$"));
+    static const QRegularExpression warning(
+        QStringLiteral("^(?:LaTeX|Package [\\w-]+|Class [\\w-]+|LaTeX Font|pdfTeX) [Ww]arning: (.*)$"));
+    static const QRegularExpression inputLine(QStringLiteral("on input line (\\d+)"));
+    static const QRegularExpression badBox(
+        QStringLiteral("^((?:Over|Under)full \\\\[hv]box .*?) (?:in paragraph |in alignment |detected )?at lines? (\\d+)"));
+    static const QRegularExpression fileName(QStringLiteral("^[^\\s()\\[\\]{}\"]+"));
+
+    const QDir dir(directory);
+    QVariantList errors;
+    QVariantList warnings;
+    QSet<QString> seen;
+    // What TeX has open, innermost last; an empty entry is a parenthesis
+    // that opened no file.
+    QStringList stack;
+    const auto currentFile = [&stack, &mainFile]() {
+        for (auto it = stack.crbegin(); it != stack.crend(); ++it) {
+            if (it->endsWith(QLatin1String(".tex")) || it->endsWith(QLatin1String(".ltx")))
+                return *it;
+        }
+        return mainFile;
+    };
+    const auto add = [&](QVariantList &list, const QString &file, int line, const QString &message,
+                         const QString &severity) {
+        const QString key = severity + file + QLatin1Char(':') + QString::number(line) + message;
+        if (seen.contains(key))
+            return;
+        seen.insert(key);
+        list.append(QVariantMap{{QStringLiteral("file"), file},
+                                {QStringLiteral("line"), line},
+                                {QStringLiteral("message"), message},
+                                {QStringLiteral("severity"), severity}});
+    };
+
+    const QStringList lines = log.split(QLatin1Char('\n'));
+    // Lines that quote the document, where its own parentheses would throw
+    // the count off: an error's context, and the text of a bad box.
+    int quoting = 0;
+    bool inBox = false;
+    for (qsizetype n = 0; n < lines.size(); ++n) {
+        const QString line = lines.at(n);
+        if (inBox) {
+            if (line.trimmed().isEmpty())
+                inBox = false;
+            continue;
+        }
+        if (quoting > 0) {
+            --quoting;
+            continue;
+        }
+
+        const QRegularExpressionMatch error = fileLineError.match(line);
+        if (error.hasMatch()) {
+            add(errors, QDir::cleanPath(dir.absoluteFilePath(error.captured(1))),
+                error.captured(2).toInt(), error.captured(3).trimmed(), QStringLiteral("error"));
+            // "l.12 the line" and the rest of it below.
+            for (qsizetype k = n + 1; k < lines.size() && k < n + 12; ++k) {
+                if (lines.at(k).startsWith(QLatin1String("l."))) {
+                    quoting = int(k - n) + 1;
+                    break;
+                }
+            }
+            continue;
+        }
+        if (line.startsWith(QLatin1String("! "))) {
+            // A fatal error without a file:line form, such as a missing \end.
+            add(errors, currentFile(), 0, line.mid(2).trimmed(), QStringLiteral("error"));
+            continue;
+        }
+        const QRegularExpressionMatch warned = warning.match(line);
+        if (warned.hasMatch()) {
+            QString message = warned.captured(1).trimmed();
+            // A package continues its warning on lines starting "(name)".
+            for (qsizetype k = n + 1; k < lines.size() && lines.at(k).startsWith(QLatin1Char('('))
+                     && !lines.at(k).startsWith(QLatin1String("(./")) && !lines.at(k).startsWith(QLatin1String("(/")); ++k) {
+                message += QLatin1Char(' ') + lines.at(k).section(QLatin1Char(')'), 1).trimmed();
+                n = k;
+            }
+            const QRegularExpressionMatch at = inputLine.match(message);
+            message.remove(QRegularExpression(QStringLiteral("\\s*on input line \\d+\\.?$")));
+            add(warnings, currentFile(), at.hasMatch() ? at.captured(1).toInt() : 0, message,
+                QStringLiteral("warning"));
+            continue;
+        }
+        const QRegularExpressionMatch box = badBox.match(line);
+        if (box.hasMatch()) {
+            add(warnings, currentFile(), box.captured(2).toInt(), box.captured(1),
+                QStringLiteral("badbox"));
+            inBox = true;
+            continue;
+        }
+
+        // Follow the files TeX opens and closes on this line.
+        for (qsizetype i = 0; i < line.size(); ++i) {
+            const QChar c = line.at(i);
+            if (c == QLatin1Char('(')) {
+                const QString name = fileName.match(line.mid(i + 1)).captured(0);
+                const bool looksLikeFile = !name.isEmpty() && name.contains(QLatin1Char('.'))
+                    && (name.startsWith(QLatin1String("./")) || name.startsWith(QLatin1Char('/'))
+                        || QFileInfo::exists(dir.absoluteFilePath(name)));
+                stack.append(looksLikeFile ? QDir::cleanPath(dir.absoluteFilePath(name)) : QString());
+                if (looksLikeFile)
+                    i += name.size();
+            } else if (c == QLatin1Char(')') && !stack.isEmpty()) {
+                stack.removeLast();
+            }
+        }
+    }
+    return errors + warnings;
+}
+
+QVariantMap LatexBuild::parseSynctexView(const QString &output) {
+    QVariantMap values;
+    // Only the first box: a line that makes several gives them in order.
+    for (const QString &line : output.split(QLatin1Char('\n'))) {
+        const int colon = int(line.indexOf(QLatin1Char(':')));
+        if (colon <= 0)
+            continue;
+        const QString key = line.left(colon);
+        if (values.contains(key))
+            break;
+        values.insert(key, line.mid(colon + 1).trimmed());
+    }
+    if (!values.contains(QStringLiteral("Page")) || !values.contains(QStringLiteral("h")))
+        return {};
+    // A box can be flat (a rule, or a line SyncTeX only knows the baseline
+    // of); give it a line's height so there is something to mark.
+    const qreal height = qMax(values.value(QStringLiteral("H")).toDouble(), 10.0);
+    return {{QStringLiteral("page"), values.value(QStringLiteral("Page")).toInt() - 1},
+            {QStringLiteral("x"), values.value(QStringLiteral("h")).toDouble()},
+            {QStringLiteral("y"), values.value(QStringLiteral("v")).toDouble() - height},
+            {QStringLiteral("width"), values.value(QStringLiteral("W")).toDouble()},
+            {QStringLiteral("height"), height}};
+}
+
+QVariantMap LatexBuild::parseSynctexEdit(const QString &output, const QString &directory) {
+    QString file;
+    int line = 0;
+    for (const QString &row : output.split(QLatin1Char('\n'))) {
+        if (row.startsWith(QLatin1String("Input:")) && file.isEmpty())
+            file = QDir::cleanPath(QDir(directory).absoluteFilePath(row.mid(6).trimmed()));
+        else if (row.startsWith(QLatin1String("Line:")) && line == 0)
+            line = row.mid(5).trimmed().toInt();
+    }
+    if (file.isEmpty() || line <= 0)
+        return {};
+    return {{QStringLiteral("file"), file}, {QStringLiteral("line"), line}};
+}
+
+namespace {
+
+QString runSynctex(const QStringList &arguments, const QString &directory) {
+    QProcess synctex;
+    synctex.setWorkingDirectory(directory);
+    synctex.start(QStringLiteral("synctex"), arguments);
+    if (!synctex.waitForFinished(3000) || synctex.exitStatus() != QProcess::NormalExit)
+        return {};
+    return QString::fromUtf8(synctex.readAllStandardOutput());
+}
+
+} // namespace
+
+QVariantMap LatexBuild::forwardSearch(const QString &file, int line, int column) const {
+    const QUrl pdf = pdfUrl();
+    if (!pdf.isValid() || file.isEmpty() || line <= 0)
+        return {};
+    const QString directory = QFileInfo(m_mainFile).absolutePath();
+    return parseSynctexView(runSynctex(
+        {QStringLiteral("view"), QStringLiteral("-i"),
+         QStringLiteral("%1:%2:%3").arg(line).arg(qMax(0, column)).arg(file),
+         QStringLiteral("-o"), pdf.toLocalFile()},
+        directory));
+}
+
+QVariantMap LatexBuild::inverseSearch(int page, qreal x, qreal y) const {
+    const QUrl pdf = pdfUrl();
+    if (!pdf.isValid())
+        return {};
+    const QString directory = QFileInfo(m_mainFile).absolutePath();
+    return parseSynctexEdit(runSynctex(
+        {QStringLiteral("edit"), QStringLiteral("-o"),
+         QStringLiteral("%1:%2:%3:%4").arg(page + 1).arg(x).arg(y).arg(pdf.toLocalFile())},
+        directory), directory);
 }

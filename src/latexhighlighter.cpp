@@ -298,6 +298,23 @@ void LatexHighlighter::setTheme(bool darkMode, const QString &background,
     rehighlightAll();
 }
 
+void LatexHighlighter::setIssueLines(const QHash<int, bool> &lines) {
+    if (lines == m_issueLines)
+        return;
+    QList<int> touched = m_issueLines.keys() + lines.keys();
+    m_issueLines = lines;
+    if (!document())
+        return;
+    // Only the lines that gain or lose a mark change.
+    std::sort(touched.begin(), touched.end());
+    touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
+    for (const int line : touched) {
+        const QTextBlock block = document()->findBlockByNumber(line - 1);
+        if (block.isValid())
+            rehighlightBlock(block);
+    }
+}
+
 void LatexHighlighter::refreshFont() {
     rebuildFormats();
     rehighlightAll();
@@ -404,6 +421,11 @@ void LatexHighlighter::rebuildFormats() {
     m_braceFormat = QTextCharFormat();
     m_braceFormat.setForeground(muted);
 
+    m_errorLine = QColor(m_darkMode ? QStringLiteral("#ff5f4a") : QStringLiteral("#d63a2b"));
+    m_errorLine.setAlphaF(m_darkMode ? 0.2f : 0.14f);
+    m_warningLine = QColor(m_darkMode ? QStringLiteral("#ffc27a") : QStringLiteral("#c98a1b"));
+    m_warningLine.setAlphaF(m_darkMode ? 0.12f : 0.12f);
+
     m_searchFormat = QTextCharFormat();
     m_searchFormat.setBackground(m_darkMode ? QColor(QStringLiteral("#725b18"))
                                             : QColor(QStringLiteral("#ffe58a")));
@@ -436,7 +458,20 @@ void LatexHighlighter::highlightBlock(const QString &text) {
     for (const Token &token : found)
         setFormat(token.start, token.length, formatFor(token.kind));
     setCurrentBlockState(state);
+    highlightIssue(text);
     highlightSearch(text);
+}
+
+void LatexHighlighter::highlightIssue(const QString &text) {
+    const auto issue = m_issueLines.constFind(currentBlock().blockNumber() + 1);
+    if (issue == m_issueLines.cend() || text.isEmpty())
+        return;
+    const QColor tint = issue.value() ? m_errorLine : m_warningLine;
+    for (int i = 0; i < text.size(); ++i) {
+        QTextCharFormat format = this->format(i);
+        format.setBackground(tint);
+        setFormat(i, 1, format);
+    }
 }
 
 namespace {

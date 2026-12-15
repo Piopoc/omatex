@@ -33,6 +33,8 @@ Dialog {
         { key: "Ctrl+K", desc: qsTr("Link") },
         { key: "Ctrl+E", desc: qsTr("Show or Hide the PDF") },
         { key: "Ctrl+Enter", desc: qsTr("Compile Now") },
+        { key: "Ctrl+.", desc: qsTr("Show the Caret in the PDF") },
+        { key: "Ctrl+Click", desc: qsTr("Go from the PDF to the Source") },
         { key: "Ctrl+\\", desc: qsTr("Toggle File Tree") },
         { key: "Ctrl+J", desc: qsTr("Toggle Terminal") },
         { key: "Ctrl+H", desc: qsTr("Git Commands") },

@@ -174,6 +174,35 @@ ApplicationWindow {
         requestOpen("file://" + error.file);
     }
 
+    // SyncTeX: marks in the PDF what the line under the caret made.
+    function showCaretInPdf() {
+        var path = currentFilePath();
+        if (!path)
+            return;
+        if (!pdfOpen)
+            pdfOpen = true;
+        var before = editor.text.slice(0, editor.cursorPosition);
+        var line = before.split("\n").length;
+        var column = editor.cursorPosition - before.lastIndexOf("\n") - 1;
+        var box = backend.build.forwardSearch(path, line, column);
+        if (!box || box.page === undefined) {
+            backend.setStatus(qsTr("Nothing in the PDF for this line yet"));
+            return;
+        }
+        if (pdfLoader.item)
+            pdfLoader.item.showBox(box);
+    }
+
+    // And back: a click on the PDF opens the line that made it.
+    function showPdfPlace(page, x, y) {
+        var place = backend.build.inverseSearch(page, x, y);
+        if (!place || !place.file) {
+            backend.setStatus(qsTr("Nothing in the source for this place"));
+            return;
+        }
+        showError(place);
+    }
+
     function focusContent() {
         editor.forceActiveFocus();
     }
@@ -465,6 +494,12 @@ ApplicationWindow {
                 backend.save();
             backend.build.compile();
         }
+    }
+
+    Shortcut {
+        sequence: "Ctrl+."
+        enabled: win.appShortcuts
+        onActivated: win.showCaretInPdf()
     }
 
     Shortcut {
@@ -1341,6 +1376,9 @@ ApplicationWindow {
                 item.revision = Qt.binding(function() { return backend.build.pdfRevision; });
                 item.buildState = Qt.binding(function() { return backend.build.state; });
                 item.errors = Qt.binding(function() { return backend.build.errors; });
+                item.issues = Qt.binding(function() { return backend.build.issues; });
+                item.warningCount = Qt.binding(function() { return backend.build.warningCount; });
+                item.warningColor = Qt.binding(function() { return backend.themePalette.yellow || "#e5c07b"; });
                 item.hasFile = Qt.binding(function() { return win.currentFilePath().length > 0; });
                 item.textScale = Qt.binding(function() { return win.textScale; });
                 item.scrollFactor = Qt.binding(function() { return backend.touchpadScrollFactor; });
@@ -1352,6 +1390,7 @@ ApplicationWindow {
                 item.errorColor = Qt.binding(function() { return backend.themePalette.red || "#e06c75"; });
                 item.borderColor = Qt.binding(function() { return Qt.alpha(win.textColor, 0.08); });
                 item.errorActivated.connect(win.showError);
+                item.inverseRequested.connect(win.showPdfPlace);
             }
 
             // Drag the left edge to give the PDF more or less of the width.

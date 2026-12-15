@@ -244,6 +244,8 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     m_autoSaveTimer.setSingleShot(true);
     m_autoSaveTimer.setInterval(500);
     connect(&m_autoSaveTimer, &QTimer::timeout, this, &Backend::autoSave);
+    // The lines the last build complained about, marked in the editor.
+    connect(&m_build, &LatexBuild::stateChanged, this, &Backend::updateIssueLines);
     // Tools that replace a file by removing it and writing it again leave it
     // briefly missing, so let the burst settle before deciding what happened.
     m_fileCheckTimer.setSingleShot(true);
@@ -372,6 +374,7 @@ void Backend::attachDocument(QObject *textDocument) {
     m_document = quickDocument->textDocument();
     m_lastDocumentText = currentDocumentText();
     m_highlighter = new LatexHighlighter(m_document);
+    updateIssueLines();
     m_highlighter->setTheme(m_darkMode, m_themeBackground, m_themeForeground, m_themeAccent,
                             m_themePanelBackground, m_themeMath);
 
@@ -939,6 +942,7 @@ void Backend::setFileUrl(const QUrl &url) {
     emit fileUrlChanged();
     updateTreeRoot();
     m_build.setSourceFile(url.isLocalFile() ? url.toLocalFile() : QString());
+    updateIssueLines();
     m_build.request();
 }
 
@@ -1779,6 +1783,23 @@ void Backend::writeTerminalScheme() {
 
 // Verbatim text, an environment or \verb, is literal: no snippets or
 // automatic \end in it.
+void Backend::updateIssueLines() {
+    if (!m_highlighter)
+        return;
+    QHash<int, bool> lines;
+    const QString path = m_fileUrl.isLocalFile() ? QDir::cleanPath(m_fileUrl.toLocalFile()) : QString();
+    const QVariantList issues = m_build.issues();
+    for (const QVariant &value : issues) {
+        const QVariantMap issue = value.toMap();
+        const int line = issue.value(QStringLiteral("line")).toInt();
+        if (line <= 0 || issue.value(QStringLiteral("file")).toString() != path)
+            continue;
+        const bool error = issue.value(QStringLiteral("severity")) == QLatin1String("error");
+        lines.insert(line, lines.value(line) || error);
+    }
+    m_highlighter->setIssueLines(lines);
+}
+
 bool Backend::insideVerbatim(int position) const {
     if (!m_document)
         return false;

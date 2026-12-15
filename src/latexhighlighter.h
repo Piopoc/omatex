@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QColor>
+#include <QHash>
 #include <QList>
 #include <QSyntaxHighlighter>
 #include <QTextCharFormat>
@@ -20,6 +22,9 @@ public:
     void setSearch(const QString &query, int currentMatchStart);
     void clearCurrentMatch();
     void refreshFont();
+    // Lines (counted from 1) the last build complained about, true for an
+    // error and false for a warning; they get a tinted background.
+    void setIssueLines(const QHash<int, bool> &lines);
 
     enum class Kind { Command, Environment, Comment, Math, MathDelimiter, Heading,
                       Bold, Italic, Verbatim, Brace };
@@ -80,6 +85,7 @@ private:
     void rebuildFormats();
     void rehighlightAll();
     void highlightSearch(const QString &text);
+    void highlightIssue(const QString &text);
     QTextCharFormat formatFor(Kind kind) const;
 
     bool m_darkMode = true;
@@ -105,6 +111,9 @@ private:
     // Moves with edits, so it still finds the block the current match was
     // painted in after text above it changes.
     QTextCursor m_currentMatch;
+    QHash<int, bool> m_issueLines;
+    QColor m_errorLine;
+    QColor m_warningLine;
     QTextCharFormat m_searchFormat;
     QTextCharFormat m_currentSearchFormat;
 };

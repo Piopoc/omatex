@@ -276,6 +276,7 @@ private:
     QVariantMap m_themePalette;
     int m_columnChars = 65;
     void updateTreeRoot();
+    void updateIssueLines();
     void writeTerminalScheme();
     QString m_repoRoot;
     QString m_treeRoot;

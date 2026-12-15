@@ -18,6 +18,8 @@
 #include <QStandardPaths>
 #include <QClipboard>
 #include <QMimeData>
+#include <QPainter>
+#include <QPdfWriter>
 #include <private/qguiapplication_p.h>
 #include <qpa/qplatformtheme.h>
 #include "cli.h"
@@ -746,6 +748,75 @@ private slots:
         QCOMPARE(errors.last().toMap().value(QStringLiteral("line")).toInt(), 12);
     }
 
+    void readsWarningsWithTheFileTheyCameFrom() {
+        const QString log = QStringLiteral(
+            "This is pdfTeX\n"
+            "(./main.tex\n"
+            "LaTeX2e <2025-11-01>\n"
+            "(/opt/texlive/texmf-dist/tex/latex/base/article.cls\n"
+            "Document Class: article (standard LaTeX document class)\n"
+            ")\n"
+            "\n"
+            "LaTeX Warning: Reference `nolabel' on page 1 undefined on input line 28.\n"
+            "\n"
+            "Package hyperref Warning: Token not allowed in a PDF string (Unicode):\n"
+            "(hyperref)                removing `math shift' on input line 9.\n"
+            "\n"
+            "(./chap/one.tex\n"
+            "./chap/one.tex:1: Undefined control sequence.\n"
+            "l.1 Capitolo \\undefinedcmd\n"
+            "                           (an unclosed parenthesis in the text\n"
+            "\n"
+            "LaTeX Warning: Reference `other' on page 1 undefined on input line 3.\n"
+            "\n"
+            ")\n"
+            "Overfull \\hbox (210.1pt too wide) in paragraph at lines 28--30\n"
+            "[]\\OT1/cmr/m/n/10.95 Vedi [] (e [[]]. []\n"
+            "\n"
+            "[1] (.omatex/main.aux) )\n");
+        const QVariantList issues = LatexBuild::parseLog(log, QStringLiteral("/proj"),
+                                                         QStringLiteral("/proj/main.tex"));
+        const auto at = [&issues](int i, const QString &key) {
+            return issues.at(i).toMap().value(key);
+        };
+        QCOMPARE(issues.size(), 5);
+        // Errors come first.
+        QCOMPARE(at(0, QStringLiteral("severity")).toString(), QStringLiteral("error"));
+        QCOMPARE(at(0, QStringLiteral("file")).toString(), QStringLiteral("/proj/chap/one.tex"));
+        QCOMPARE(at(1, QStringLiteral("file")).toString(), QStringLiteral("/proj/main.tex"));
+        QCOMPARE(at(1, QStringLiteral("line")).toInt(), 28);
+        QCOMPARE(at(1, QStringLiteral("message")).toString(), QStringLiteral("Reference `nolabel' on page 1 undefined"));
+        QCOMPARE(at(2, QStringLiteral("line")).toInt(), 9);
+        QVERIFY(at(2, QStringLiteral("message")).toString().endsWith(QStringLiteral("removing `math shift'")));
+        // Inside the included file, despite the parenthesis its quoted line
+        // leaves open.
+        QCOMPARE(at(3, QStringLiteral("file")).toString(), QStringLiteral("/proj/chap/one.tex"));
+        QCOMPARE(at(3, QStringLiteral("line")).toInt(), 3);
+        // Back in the main file once the chapter closes.
+        QCOMPARE(at(4, QStringLiteral("severity")).toString(), QStringLiteral("badbox"));
+        QCOMPARE(at(4, QStringLiteral("file")).toString(), QStringLiteral("/proj/main.tex"));
+        QCOMPARE(at(4, QStringLiteral("line")).toInt(), 28);
+    }
+
+    void readsSynctexAnswers() {
+        const QVariantMap box = LatexBuild::parseSynctexView(QStringLiteral(
+            "This is SyncTeX command line utility, version 1.5\nSyncTeX result begin\nOutput:main.pdf\n"
+            "Page:2\nx:303.0\ny:354.8\nh:272.5\nv:364.5\nW:211.5\nH:26.5\nbefore:\noffset:-1\n"
+            "Output:main.pdf\nPage:3\nx:1\ny:1\nh:1\nv:1\nW:1\nH:1\nSyncTeX result end\n"));
+        QCOMPARE(box.value(QStringLiteral("page")).toInt(), 1);
+        QCOMPARE(box.value(QStringLiteral("x")).toDouble(), 272.5);
+        QCOMPARE(box.value(QStringLiteral("y")).toDouble(), 338.0);
+        QCOMPARE(box.value(QStringLiteral("width")).toDouble(), 211.5);
+        QCOMPARE(box.value(QStringLiteral("height")).toDouble(), 26.5);
+        QVERIFY(LatexBuild::parseSynctexView(QStringLiteral("SyncTeX result begin\nSyncTeX result end\n")).isEmpty());
+
+        const QVariantMap place = LatexBuild::parseSynctexEdit(QStringLiteral(
+            "SyncTeX result begin\nOutput:main.pdf\nInput:/proj/./chap/one.tex\nLine:20\nColumn:-1\n"),
+            QStringLiteral("/proj"));
+        QCOMPARE(place.value(QStringLiteral("file")).toString(), QStringLiteral("/proj/chap/one.tex"));
+        QCOMPARE(place.value(QStringLiteral("line")).toInt(), 20);
+    }
+
     void compilesAProject() {
         if (QStandardPaths::findExecutable(QStringLiteral("latexmk")).isEmpty())
             QSKIP("latexmk is not installed");
@@ -764,6 +835,14 @@ private slots:
         QVERIFY(QFileInfo::exists(dir.filePath(QStringLiteral(".omatex/main.log"))));
         QCOMPARE(build.pdfUrl(), QUrl::fromLocalFile(dir.filePath(QStringLiteral("main.pdf"))));
         QVERIFY(build.pdfRevision() > 0);
+        if (!QStandardPaths::findExecutable(QStringLiteral("synctex")).isEmpty()) {
+            const QVariantMap box = build.forwardSearch(dir.filePath(QStringLiteral("main.tex")), 3, 0);
+            QCOMPARE(box.value(QStringLiteral("page")).toInt(), 0);
+            const QVariantMap back = build.inverseSearch(
+                0, box.value(QStringLiteral("x")).toDouble() + 2, box.value(QStringLiteral("y")).toDouble() + 2);
+            QCOMPARE(back.value(QStringLiteral("line")).toInt(), 3);
+            QCOMPARE(QFileInfo(back.value(QStringLiteral("file")).toString()).fileName(), QStringLiteral("main.tex"));
+        }
 
         writeFile(dir.filePath(QStringLiteral("main.tex")),
                   "\\documentclass{article}\n\\begin{document}\n\\nosuchcommand\n\\end{document}\n");
@@ -2712,6 +2791,61 @@ private slots:
         QCOMPARE(backend.textScale(), 0.9);
         QTest::keyClick(window, Qt::Key_0, Qt::ControlModifier);
         QCOMPARE(backend.textScale(), 1.0);
+    }
+
+    void showsAnExistingPdfAtOnce() {
+        // A PDF already beside the document shows as soon as it opens, not
+        // only once a build writes it again.
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString tex = dir.filePath(QStringLiteral("main.tex"));
+        QFile file(tex);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n");
+        file.close();
+        {
+            QPdfWriter writer(dir.filePath(QStringLiteral("main.pdf")));
+            QPainter painter(&writer);
+            painter.drawText(100, 100, QStringLiteral("Hi"));
+        }
+
+        Backend backend;
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../src/Main.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QScopedPointer<QObject> window(component.create());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QObject *pane = window->findChild<QObject *>(QStringLiteral("pdfPane"));
+        QVERIFY(pane);
+        QVERIFY(!pane->property("ready").toBool());
+
+        QMetaObject::invokeMethod(window.data(), "requestOpen", Q_ARG(QVariant, QUrl::fromLocalFile(tex)));
+        QTRY_VERIFY_WITH_TIMEOUT(pane->property("ready").toBool(), 400);
+    }
+
+    void marksTheLinesABuildComplainedAbout() {
+        QTextDocument document(QStringLiteral("one\ntwo\nthree"));
+        LatexHighlighter highlighter(&document);
+        highlighter.setTheme(true, QString(), QString(), QString(), QString());
+        const auto background = [&document](int block) {
+            const QTextLayout *layout = document.findBlockByNumber(block).layout();
+            for (const QTextLayout::FormatRange &range : layout->formats()) {
+                if (range.format.hasProperty(QTextFormat::BackgroundBrush))
+                    return range.format.background().color();
+            }
+            return QColor();
+        };
+        QVERIFY(!background(1).isValid());
+
+        highlighter.setIssueLines({{2, true}, {3, false}});
+        QVERIFY(background(1).isValid());
+        QVERIFY(background(2).isValid());
+        QVERIFY(background(1) != background(2));
+        QVERIFY(!background(0).isValid());
+
+        highlighter.setIssueLines({});
+        QVERIFY(!background(1).isValid());
     }
 
     void keepsTextColumnInsideNarrowWindows() {

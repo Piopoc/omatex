@@ -17,8 +17,11 @@ Omarchy's Markdown writer, and keeps its look, theme and keyboard feel.
   in the folder (or the one above) that includes it.
 - Auxiliary files go to a hidden `.omatex` folder; the PDF and its SyncTeX
   data land next to the main file.
-- Errors show above the PDF; clicking one goes to its line, in whichever file
-  of the project it is.
+- Errors, warnings and bad boxes are listed above the PDF, each with its
+  file and line; clicking one goes there, in whichever file of the project it
+  is, and the lines they point at are tinted in the editor.
+- SyncTeX both ways: Ctrl+. marks in the PDF what the caret's line made, and
+  Ctrl+click (or a double click) on the PDF opens the line that made it.
 - `/` snippets for environments, figures, tables and math; Enter continues
   `\item` lists and closes a `\begin{…}` with its `\end{…}`.
 - File tree (Ctrl+\\), integrated terminal (Ctrl+J) and git commands (Ctrl+H).
@@ -29,6 +32,8 @@ Omarchy's Markdown writer, and keeps its look, theme and keyboard feel.
 |---|---|
 | Ctrl+E | Show or hide the PDF |
 | Ctrl+Enter | Compile now |
+| Ctrl+. | Show the caret in the PDF |
+| Ctrl+click on the PDF | Go to the source |
 | Ctrl+B / Ctrl+I | `\textbf{…}` / `\emph{…}` |
 | Ctrl+K | `\href{…}{…}` |
 | Ctrl+F / Ctrl+R | Find / Find & Replace |

@@ -19,6 +19,10 @@
     "one": "%n staged",
     "other": "%n staged"
   },
+  "%n warnings": {
+    "one": "%n warning",
+    "other": "%n warnings"
+  },
   "%n Words": {
     "one": "%n Word",
     "other": "%n Words"
@@ -65,6 +69,7 @@
   "Git Commands": "Git Commands",
   "Give up the merge and go back": "Give up the merge and go back",
   "Go back to the previous branch": "Go back to the previous branch",
+  "Go from the PDF to the Source": "Go from the PDF to the Source",
   "Increase Text Size": "Increase Text Size",
   "Insert Snippet": "Insert Snippet",
   "Italic": "Italic",
@@ -81,6 +86,8 @@
   "Next Match in Find": "Next Match in Find",
   "No PDF yet": "No PDF yet",
   "Not a git repository": "Not a git repository",
+  "Nothing in the PDF for this line yet": "Nothing in the PDF for this line yet",
+  "Nothing in the source for this place": "Nothing in the source for this place",
   "Only local files can be opened.": "Only local files can be opened.",
   "Only local files can be saved.": "Only local files can be saved.",
   "Open": "Open",
@@ -116,6 +123,7 @@
   "Shortcuts": "Shortcuts",
   "Show or Hide the PDF": "Show or Hide the PDF",
   "Show recent history": "Show recent history",
+  "Show the Caret in the PDF": "Show the Caret in the PDF",
   "Show the state of the repository": "Show the state of the repository",
   "Stage every change": "Stage every change",
   "Stage this file": "Stage this file",
