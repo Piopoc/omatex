@@ -130,6 +130,7 @@
   "Start a new branch": "Start a new branch",
   "Start a repository in this folder": "Start a repository in this folder",
   "Start writing": "Start writing",
+  "Stop Using as Main File": "Stop Using as Main File",
   "Text Width": "Text Width",
   "Text width: %1 characters": "Text width: %1 characters",
   "Text width: full window": "Text width: full window",
@@ -143,5 +144,6 @@
   "Toggle Terminal": "Toggle Terminal",
   "Undo": "Undo",
   "Unsaved changes": "Unsaved changes",
-  "Untitled": "Untitled"
+  "Untitled": "Untitled",
+  "Use as Main File": "Use as Main File"
 }

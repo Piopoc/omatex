@@ -2,7 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 
-// The list the slash opens beside the caret. The writer keeps typing in the
+// The list the slash opens beside the caret, and the one that completes
+// \ref, \cite and \begin: an item with a note shows it on the right. The writer keeps typing in the
 // editor, which steers this from its own keys, so the menu never takes focus.
 Popup {
     id: menu
@@ -67,9 +68,12 @@ Popup {
             color: index === menu.currentIndex ? menu.highlightColor : "transparent"
 
             Text {
+                id: itemLabel
                 anchors.left: parent.left
                 anchors.leftMargin: 10
                 anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, parent.width * 0.6)
+                elide: Text.ElideRight
                 text: modelData.label
                 textFormat: Text.PlainText
                 color: index === menu.currentIndex ? menu.highlightTextColor : menu.textColor
@@ -78,10 +82,14 @@ Popup {
             }
 
             Text {
+                anchors.left: itemLabel.right
+                anchors.leftMargin: 12
                 anchors.right: parent.right
                 anchors.rightMargin: 10
                 anchors.verticalCenter: parent.verticalCenter
-                text: "/" + modelData.trigger
+                horizontalAlignment: Text.AlignRight
+                elide: Text.ElideRight
+                text: modelData.note !== undefined ? modelData.note : "/" + modelData.trigger
                 textFormat: Text.PlainText
                 color: index === menu.currentIndex ? menu.highlightTextColor : menu.mutedColor
                 font.family: menu.fontFamily

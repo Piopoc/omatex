@@ -138,6 +138,7 @@
   "Start a new branch": "Crea un nuovo branch",
   "Start a repository in this folder": "Crea un repository in questa cartella",
   "Start writing": "Inizia a scrivere",
+  "Stop Using as Main File": "Non Usare come File Principale",
   "Text Width": "Larghezza testo",
   "Text width: %1 characters": "Larghezza testo: %1 caratteri",
   "Text width: full window": "Larghezza testo: tutta la finestra",
@@ -149,5 +150,6 @@
   "Toggle Terminal": "Mostra/nascondi terminale",
   "Undo": "Annulla",
   "Unsaved changes": "Modifiche non salvate",
-  "Untitled": "Senza titolo"
+  "Untitled": "Senza titolo",
+  "Use as Main File": "Usa come File Principale"
 }

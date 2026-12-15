@@ -1818,3 +1818,30 @@ bool Backend::insideVerbatim(int position) const {
     // A line that opens verbatim and stops short holds it from its end on.
     return LatexHighlighter::isVerbatim(state) && offset >= block.text().size();
 }
+
+QVariantMap Backend::completionContext(int position) const {
+    if (!m_document || insideVerbatim(position))
+        return {};
+    const QTextBlock block = m_document->findBlock(qBound(0, position, m_document->characterCount() - 1));
+    if (!block.isValid())
+        return {};
+    const LatexProject::Context context =
+        LatexProject::contextAt(block.text().left(position - block.position()));
+    if (context.kind.isEmpty())
+        return {};
+    return {{QStringLiteral("kind"), context.kind},
+            {QStringLiteral("start"), block.position() + context.start},
+            {QStringLiteral("query"), context.query}};
+}
+
+void Backend::refreshCompletions() {
+    const QString path = m_fileUrl.isLocalFile() ? QDir::cleanPath(m_fileUrl.toLocalFile()) : QString();
+    const QString main = m_build.mainFile();
+    m_project.scan(!main.isEmpty() ? QFileInfo(main).absolutePath()
+                   : !path.isEmpty() ? QFileInfo(path).absolutePath() : QString());
+    m_project.setLiveText(path, m_document ? m_document->toPlainText() : QString());
+}
+
+QVariantList Backend::completions(const QString &kind, const QString &query) const {
+    return LatexProject::filter(m_project.entries(kind), query);
+}

@@ -10,6 +10,9 @@ Item {
     property string rootPath
     property var gitFiles: ({})
     property string currentFile
+    // The file the build compiles, and those chosen as main in the tree.
+    property string mainFile
+    property var chosenMainFiles: ({})
     property real textScale: 1
     property string fontFamily: "IBM Plex Mono"
     property color panelColor: "#1c1c1c"
@@ -48,6 +51,11 @@ Item {
             return renamedColor;
         }
         return textColor;
+    }
+
+    function isChosen(path) {
+        var folder = path.slice(0, path.lastIndexOf("/"));
+        return chosenMainFiles[folder] === path;
     }
 
     function activate(row, path) {
@@ -130,6 +138,8 @@ Item {
             readonly property bool folder: backend.isDirectory(path)
             readonly property string code: tree.gitFiles[path] || ""
             readonly property bool open: path === tree.currentFile
+            readonly property bool main: path === tree.mainFile && path.length > 0
+            readonly property bool tex: !folder && /\.tex$/i.test(path)
 
             implicitWidth: treeView.width
             implicitHeight: tree.scaledSize(26)
@@ -157,7 +167,7 @@ Item {
             Text {
                 anchors.left: arrow.right
                 anchors.leftMargin: 4
-                anchors.right: status.left
+                anchors.right: mainMark.left
                 anchors.rightMargin: 6
                 anchors.verticalCenter: parent.verticalCenter
                 text: entry.model.fileName || ""
@@ -169,6 +179,20 @@ Item {
                 font.pixelSize: tree.scaledSize(13)
                 font.weight: entry.open ? Font.DemiBold : Font.Normal
                 font.strikeout: entry.code === "D"
+            }
+
+            // The file the build compiles; filled when chosen here.
+            Text {
+                id: mainMark
+                anchors.right: status.left
+                anchors.rightMargin: visible ? 6 : 0
+                anchors.verticalCenter: parent.verticalCenter
+                visible: entry.main || (entry.tex && tree.isChosen(entry.path))
+                width: visible ? implicitWidth : 0
+                text: tree.isChosen(entry.path) ? "◆ main" : "◇ main"
+                color: tree.accentColor
+                font.family: tree.fontFamily
+                font.pixelSize: tree.scaledSize(10)
             }
 
             // A file's letter; a folder holding changes gets a dot in the
@@ -191,12 +215,32 @@ Item {
             }
 
             TapHandler {
+                acceptedButtons: Qt.RightButton
+                onTapped: function(point) {
+                    if (!entry.tex)
+                        return;
+                    mainMenu.path = entry.path;
+                    mainMenu.popup();
+                }
+            }
+
+            TapHandler {
                 onTapped: {
                     view.selectionModel.setCurrentIndex(view.index(entry.row, 0),
                                                         ItemSelectionModel.NoUpdate);
                     tree.activate(entry.row, entry.path);
                 }
             }
+        }
+    }
+
+    // Right click on a .tex file.
+    Menu {
+        id: mainMenu
+        property string path
+        MenuItem {
+            text: tree.isChosen(mainMenu.path) ? qsTr("Stop Using as Main File") : qsTr("Use as Main File")
+            onTriggered: backend.build.chooseMainFile(mainMenu.path)
         }
     }
 }

@@ -22,6 +22,11 @@ Omarchy's Markdown writer, and keeps its look, theme and keyboard feel.
   is, and the lines they point at are tinted in the editor.
 - SyncTeX both ways: Ctrl+. marks in the PDF what the caret's line made, and
   Ctrl+click (or a double click) on the PDF opens the line that made it.
+- Completion while typing inside `\ref{…}` (and `\eqref`, `\cref`…), `\cite{…}`
+  (natbib and biblatex too, from the project's `.bib` files), `\begin{…}`,
+  `\input{…}` and `\includegraphics{…}`.
+- Right click on a `.tex` file in the tree to make it the main file of its
+  folder, for chapters the automatic search cannot place.
 - `/` snippets for environments, figures, tables and math; Enter continues
   `\item` lists and closes a `\begin{…}` with its `\end{…}`.
 - File tree (Ctrl+\\), integrated terminal (Ctrl+J) and git commands (Ctrl+H).

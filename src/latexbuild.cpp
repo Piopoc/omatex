@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QProcessEnvironment>
+#include <QSettings>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSet>
@@ -67,9 +68,59 @@ QUrl LatexBuild::pdfUrl() const {
     return QFileInfo::exists(pdf) ? QUrl::fromLocalFile(pdf) : QUrl();
 }
 
+namespace {
+const QString chosenSetting = QStringLiteral("build/mainFiles");
+}
+
+QVariantMap LatexBuild::chosenMainFiles() const {
+    return QSettings().value(chosenSetting).toMap();
+}
+
+QString LatexBuild::chosenMainFor(const QString &path, const QVariantMap &chosen) {
+    QDir dir = QFileInfo(path).absoluteDir();
+    for (int depth = 0; depth < 32; ++depth) {
+        const QString file = chosen.value(QDir::cleanPath(dir.absolutePath())).toString();
+        if (!file.isEmpty() && QFileInfo::exists(file))
+            return file;
+        if (!dir.cdUp())
+            break;
+    }
+    return {};
+}
+
+QString LatexBuild::mainFileFor(const QString &path, const QVariantMap &chosen) {
+    const QString text = readText(path);
+    if (magicComment(text, QStringLiteral("root")).isEmpty() && !hasDocumentClass(text)) {
+        const QString file = chosenMainFor(path, chosen);
+        if (!file.isEmpty())
+            return QDir::cleanPath(file);
+    }
+    return findMainFile(path);
+}
+
+void LatexBuild::chooseMainFile(const QString &path) {
+    if (path.isEmpty())
+        return;
+    QVariantMap chosen = chosenMainFiles();
+    const QString file = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    const QString folder = QDir::cleanPath(QFileInfo(path).absolutePath());
+    if (chosen.value(folder).toString() == file)
+        chosen.remove(folder);
+    else
+        chosen.insert(folder, file);
+    QSettings().setValue(chosenSetting, chosen);
+    const QString source = m_sourceFile;
+    m_sourceFile.clear();
+    m_mainFile.clear();
+    setSourceFile(source);
+    if (m_mainFile.isEmpty())
+        emit mainFileChanged();
+    request();
+}
+
 void LatexBuild::setSourceFile(const QString &path) {
     m_sourceFile = path;
-    const QString main = path.isEmpty() ? QString() : findMainFile(path);
+    const QString main = path.isEmpty() ? QString() : mainFileFor(path, chosenMainFiles());
     if (main == m_mainFile)
         return;
     m_mainFile = main;

@@ -27,6 +27,7 @@
 #include "backend.h"
 #include "latexbuild.h"
 #include "latexhighlighter.h"
+#include "latexproject.h"
 #include "gitstatus.h"
 #include "portalfilepicker.h"
 #include "translator.h"
@@ -2791,6 +2792,169 @@ private slots:
         QCOMPARE(backend.textScale(), 0.9);
         QTest::keyClick(window, Qt::Key_0, Qt::ControlModifier);
         QCOMPARE(backend.textScale(), 1.0);
+    }
+
+    void findsWhatToComplete() {
+        const auto at = [](const QString &line) { return LatexProject::contextAt(line); };
+        LatexProject::Context context = at(QStringLiteral("See \\ref{sec:in"));
+        QCOMPARE(context.kind, QStringLiteral("label"));
+        QCOMPARE(context.start, 9);
+        QCOMPARE(context.query, QStringLiteral("sec:in"));
+        // Only the key after the last comma, past its spaces.
+        context = at(QStringLiteral("\\parencite[p.~3]{knuth, lam"));
+        QCOMPARE(context.kind, QStringLiteral("citation"));
+        QCOMPARE(context.query, QStringLiteral("lam"));
+        QCOMPARE(context.start, 24);
+        QCOMPARE(at(QStringLiteral("\\citep{")).query, QString());
+        QCOMPARE(at(QStringLiteral("\\Cref{")).kind, QStringLiteral("label"));
+        QCOMPARE(at(QStringLiteral("  \\begin{ite")).kind, QStringLiteral("environment"));
+        QCOMPARE(at(QStringLiteral("\\input{chap/o")).query, QStringLiteral("chap/o"));
+        QCOMPARE(at(QStringLiteral("\\includegraphics[width=3cm]{fig")).kind, QStringLiteral("graphic"));
+        // Outside an argument it knows, past one, or in a comment: nothing.
+        QVERIFY(at(QStringLiteral("\\textbf{bo")).kind.isEmpty());
+        QVERIFY(at(QStringLiteral("\\ref{a} and")).kind.isEmpty());
+        QVERIFY(at(QStringLiteral("% \\ref{a")).kind.isEmpty());
+        QCOMPARE(at(QStringLiteral("50\\% of \\ref{a")).kind, QStringLiteral("label"));
+    }
+
+    void readsLabelsAndTheBibliography() {
+        const QList<LatexProject::Entry> labels = LatexProject::labels(
+            QStringLiteral("\\section{A}\\label{sec:a}\n% \\label{gone}\n\\label{eq:b} \\label{eq:c}\n"),
+            QStringLiteral("main.tex"));
+        QCOMPARE(labels.size(), 3);
+        QCOMPARE(labels.at(0).key, QStringLiteral("sec:a"));
+        QCOMPARE(labels.at(0).detail, QStringLiteral("main.tex:1"));
+        QCOMPARE(labels.at(2).detail, QStringLiteral("main.tex:3"));
+
+        const QList<LatexProject::Entry> entries = LatexProject::bibEntries(QStringLiteral(
+            "@string{tug = \"TeX Users Group\"}\n"
+            "@book{knuth1984,\n  author = {Knuth, Donald E.},\n  title = {The {\\TeX}book},\n  year = 1984,\n}\n"
+            "@Article{lamport,\n  Author = \"Leslie Lamport and Someone Else\",\n  Title = {{LaTeX}: A Document Preparation System},\n  date = {1986-05},\n}\n"));
+        QCOMPARE(entries.size(), 2);
+        QCOMPARE(entries.at(0).key, QStringLiteral("knuth1984"));
+        QCOMPARE(entries.at(0).detail, QStringLiteral("Knuth 1984 — The \\TeXbook"));
+        QCOMPARE(entries.at(1).key, QStringLiteral("lamport"));
+        QCOMPARE(entries.at(1).detail, QStringLiteral("Lamport 1986 — LaTeX: A Document Preparation System"));
+
+        QCOMPARE(LatexProject::bibItems(QStringLiteral("\\bibitem[K84]{knuth} x\n%\\bibitem{no}")).size(), 1);
+        QCOMPARE(LatexProject::environments(
+                     QStringLiteral("\\newtheorem{claim}{Claim}\n\\begin{claim}\\end{claim}\\begin{align*}")),
+                 QStringList({QStringLiteral("claim"), QStringLiteral("align*")}));
+
+        const QVariantList matches = LatexProject::filter(
+            {{QStringLiteral("fig:plot"), QString()}, {QStringLiteral("sec:figures"), QString()},
+             {QStringLiteral("Fig:other"), QString()}, {QStringLiteral("eq:one"), QString()}},
+            QStringLiteral("fig"));
+        QCOMPARE(matches.size(), 3);
+        // Those starting with it first, in their order, then the others.
+        QCOMPARE(matches.at(0).toMap().value(QStringLiteral("label")).toString(), QStringLiteral("fig:plot"));
+        QCOMPARE(matches.at(1).toMap().value(QStringLiteral("label")).toString(), QStringLiteral("Fig:other"));
+        QCOMPARE(matches.at(2).toMap().value(QStringLiteral("label")).toString(), QStringLiteral("sec:figures"));
+    }
+
+    void indexesAProject() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto write = [&dir](const QString &name, const QByteArray &data) {
+            QDir(dir.path()).mkpath(QFileInfo(dir.filePath(name)).path());
+            QFile file(dir.filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(data);
+        };
+        write(QStringLiteral("main.tex"), "\\documentclass{article}\\begin{document}\\label{sec:main}\\input{chap/one}\\end{document}");
+        write(QStringLiteral("main.pdf"), "%PDF");
+        write(QStringLiteral("chap/one.tex"), "\\label{sec:one}\\begin{claim}");
+        write(QStringLiteral("refs.bib"), "@misc{web, title={A Site}}");
+        write(QStringLiteral("img/plot.png"), "png");
+        write(QStringLiteral(".omatex/main.tex"), "\\label{hidden}");
+
+        LatexProject project;
+        project.scan(dir.path());
+        const auto keys = [&project](const QString &kind) {
+            QStringList found;
+            for (const LatexProject::Entry &entry : project.entries(kind))
+                found << entry.key;
+            return found;
+        };
+        QCOMPARE(keys(QStringLiteral("label")), QStringList({QStringLiteral("sec:main"), QStringLiteral("sec:one")}));
+        QCOMPARE(keys(QStringLiteral("citation")), QStringList({QStringLiteral("web")}));
+        QCOMPARE(keys(QStringLiteral("input")), QStringList({QStringLiteral("chap/one"), QStringLiteral("main")}));
+        // The built PDF is no picture to include.
+        QCOMPARE(keys(QStringLiteral("graphic")), QStringList({QStringLiteral("img/plot.png")}));
+        QCOMPARE(keys(QStringLiteral("environment")).first(), QStringLiteral("claim"));
+
+        // The editor's text of a file counts in place of the saved one.
+        project.setLiveText(dir.filePath(QStringLiteral("chap/one.tex")), QStringLiteral("\\label{sec:new}"));
+        QCOMPARE(keys(QStringLiteral("label")), QStringList({QStringLiteral("sec:main"), QStringLiteral("sec:new")}));
+    }
+
+    void usesTheMainFileChosenInTheTree() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir(dir.path()).mkpath(QStringLiteral("parts/deep"));
+        const auto write = [&dir](const QString &name, const QByteArray &data) {
+            QFile file(dir.filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(data);
+        };
+        write(QStringLiteral("thesis.tex"), "\\documentclass{book}");
+        write(QStringLiteral("slides.tex"), "\\documentclass{beamer}");
+        write(QStringLiteral("parts/deep/x.tex"), "Some text.");
+        const QString thesis = QDir::cleanPath(dir.filePath(QStringLiteral("thesis.tex")));
+        const QString deep = dir.filePath(QStringLiteral("parts/deep/x.tex"));
+        const QVariantMap chosen{{QDir::cleanPath(dir.path()), thesis}};
+
+        QCOMPARE(LatexBuild::chosenMainFor(deep, chosen), thesis);
+        QCOMPARE(LatexBuild::mainFileFor(deep, chosen), thesis);
+        // A document of its own still builds itself.
+        QCOMPARE(LatexBuild::mainFileFor(dir.filePath(QStringLiteral("slides.tex")), chosen),
+                 QDir::cleanPath(dir.filePath(QStringLiteral("slides.tex"))));
+        QVERIFY(LatexBuild::chosenMainFor(deep, {}).isEmpty());
+    }
+
+    void completesReferencesWhileTyping() {
+        Backend backend;
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../src/Main.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QScopedPointer<QObject> object(component.create());
+        auto *window = qobject_cast<QQuickWindow *>(object.data());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QObject *editor = window->findChild<QObject *>(QStringLiteral("sourceEditor"));
+        QObject *menu = window->findChild<QObject *>(QStringLiteral("completeMenu"));
+        QVERIFY(editor);
+        QVERIFY(menu);
+        const auto type = [window](const QString &text) {
+            for (const QChar c : text)
+                QTest::keyClick(window, c.toLatin1());
+        };
+
+        editor->setProperty("text", QStringLiteral("\\label{sec:intro}\\label{eq:main}\nSee "));
+        QMetaObject::invokeMethod(editor, "forceActiveFocus");
+        editor->setProperty("cursorPosition", editor->property("length").toInt());
+        type(QStringLiteral("\\ref{"));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(menu->property("items").toList().size(), 2);
+        QTest::keyClick(window, 's');
+        QTRY_COMPARE(menu->property("items").toList().size(), 1);
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(editor->property("text").toString(),
+                 QStringLiteral("\\label{sec:intro}\\label{eq:main}\nSee \\ref{sec:intro}"));
+        QVERIFY(!menu->property("opened").toBool());
+
+        // Escape puts it away for that argument; moving the caret does not
+        // bring it back.
+        type(QStringLiteral(" and \\eqref{"));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(!menu->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Left);
+        QTest::keyClick(window, Qt::Key_Right);
+        QTest::qWait(50);
+        QVERIFY(!menu->property("opened").toBool());
     }
 
     void showsAnExistingPdfAtOnce() {

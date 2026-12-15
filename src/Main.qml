@@ -71,6 +71,11 @@ ApplicationWindow {
     property int pendingLine: -1
     // Where the "/" that opened the slash menu sits, or -1 with no menu.
     property int slashStart: -1
+    // The argument being completed (\ref{…}, \cite{…}, \begin{…}): where
+    // its word starts, and where Escape last dismissed a menu.
+    property int completeStart: -1
+    property string completeKind: ""
+    property int completeDismissed: -1
     // Between the "/" key and the slash landing in the text, when the caret
     // may not have moved past it yet.
     property bool slashPending: false
@@ -344,6 +349,67 @@ ApplicationWindow {
         slashMenu.y = rect.y + rect.height + 4;
         if (!slashMenu.opened)
             slashMenu.open();
+    }
+
+    // Opens on typing inside an argument it can complete, then follows the
+    // caret until it leaves it; moving the caret alone never opens it.
+    function updateCompletion(typed) {
+        if (slashStart >= 0 || editor.selectionStart !== editor.selectionEnd) {
+            closeCompletion();
+            return;
+        }
+        var context = backend.completionContext(editor.cursorPosition);
+        if (!context.kind) {
+            closeCompletion();
+            completeDismissed = -1;
+            return;
+        }
+        if (context.start === completeDismissed)
+            return;
+        if (!completeMenu.opened && !typed)
+            return;
+        if (!completeMenu.opened)
+            backend.refreshCompletions();
+        if (!completeMenu.opened || context.start !== completeStart)
+            completeMenu.currentIndex = 0;
+        completeStart = context.start;
+        completeKind = context.kind;
+        var items = backend.completions(context.kind, context.query);
+        if (items.length === 0) {
+            completeMenu.close();
+            return;
+        }
+        completeMenu.items = items;
+        var rect = editor.positionToRectangle(context.start);
+        completeMenu.x = rect.x;
+        completeMenu.y = rect.y + rect.height + 4;
+        if (!completeMenu.opened)
+            completeMenu.open();
+    }
+
+    function closeCompletion() {
+        completeStart = -1;
+        completeKind = "";
+        if (completeMenu.opened)
+            completeMenu.close();
+    }
+
+    // Writes the key over what is typed of it, and closes the brace.
+    function acceptCompletion(item) {
+        var start = completeStart;
+        var end = editor.cursorPosition;
+        if (start < 0 || !item)
+            return;
+        // The rest of a key the caret sits inside goes too.
+        var after = editor.getText(end, Math.min(editor.length, end + 200));
+        end += /^[^,}\s{\\]*/.exec(after)[0].length;
+        var closed = editor.getText(end, end + 1) === "}";
+        var text = item.label + (closed ? "" : "}");
+        completeDismissed = start;
+        closeCompletion();
+        editor.forceActiveFocus();
+        EditorMutations.replaceRange(editor, start, end, text);
+        editor.cursorPosition = start + text.length + (closed ? 1 : 0);
     }
 
     function acceptSlash(snippet) {
@@ -1022,6 +1088,7 @@ ApplicationWindow {
                 onCursorPositionChanged: {
                     backend.setCaretPosition(cursorPosition);
                     win.updateSlash();
+                    win.updateCompletion(false);
                 }
                 onFontChanged: backend.documentFontChanged()
 
@@ -1187,6 +1254,25 @@ ApplicationWindow {
 
                 Keys.priority: Keys.BeforeItem
                 Keys.onPressed: function(event) {
+                    if (completeMenu.opened) {
+                        if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
+                            completeMenu.move(event.key === Qt.Key_Down ? 1 : -1);
+                            event.accepted = true;
+                            return;
+                        }
+                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                                || event.key === Qt.Key_Tab) {
+                            completeMenu.chooseCurrent();
+                            event.accepted = true;
+                            return;
+                        }
+                        if (event.key === Qt.Key_Escape) {
+                            win.completeDismissed = win.completeStart;
+                            win.closeCompletion();
+                            event.accepted = true;
+                            return;
+                        }
+                    }
                     // The slash menu is steered from here, as typing never
                     // leaves the editor while it is open.
                     if (win.slashStart >= 0 && slashMenu.opened) {
@@ -1262,6 +1348,8 @@ ApplicationWindow {
                 onTextChanged: {
                     hoveredLinkUrl = "";
                     win.updateSlash();
+                    // Once the caret has followed the edit.
+                    Qt.callLater(win.updateCompletion, true);
                     if (win.searchUpdating)
                         return;
                     var contentChanged = backend.editorTextChanged();
@@ -1352,6 +1440,25 @@ ApplicationWindow {
                     }
                 }
 
+                SlashMenu {
+                    id: completeMenu
+                    objectName: "completeMenu"
+                    width: scaledSize(440)
+                    textScale: win.textScale
+                    fontFamily: backend.editorFont
+                    panelColor: win.panelColor
+                    textColor: win.textColor
+                    mutedColor: win.mutedColor
+                    highlightColor: backend.themeAccent
+                    highlightTextColor: backend.themeAccentForeground
+                    onChosen: function(item) { win.acceptCompletion(item); }
+                    onClosed: {
+                        // Pressing outside closes it for this argument.
+                        if (win.completeStart >= 0 && !editor.activeFocus)
+                            win.completeDismissed = win.completeStart;
+                    }
+                }
+
                 Component.onCompleted: {
                     backend.attachDocument(textDocument);
                     forceActiveFocus();
@@ -1422,6 +1529,8 @@ ApplicationWindow {
                 item.fileModel = backend.fileModel;
                 item.rootPath = Qt.binding(function() { return backend.treeRoot; });
                 item.gitFiles = Qt.binding(function() { return backend.gitFiles; });
+                item.mainFile = Qt.binding(function() { return backend.build.mainFile; });
+                item.chosenMainFiles = Qt.binding(function() { return backend.build.chosenMainFiles; });
                 item.currentFile = Qt.binding(function() {
                     return backend.fileUrl.toString().length > 0 && backend.fileUrl.toString().indexOf("file://") === 0
                         ? decodeURIComponent(backend.fileUrl.toString().slice(7)) : "";

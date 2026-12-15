@@ -26,6 +26,8 @@ class LatexBuild : public QObject {
     Q_PROPERTY(QVariantList issues READ issues NOTIFY stateChanged)
     Q_PROPERTY(int warningCount READ warningCount NOTIFY stateChanged)
     Q_PROPERTY(QString mainFile READ mainFile NOTIFY mainFileChanged)
+    // The main files chosen from the file tree, folder to file.
+    Q_PROPERTY(QVariantMap chosenMainFiles READ chosenMainFiles NOTIFY mainFileChanged)
     Q_PROPERTY(QString engine READ engine NOTIFY stateChanged)
 
 public:
@@ -39,6 +41,17 @@ public:
     QVariantList issues() const { return m_issues; }
     int warningCount() const { return int(m_issues.size() - m_errors.size()); }
     QString mainFile() const { return m_mainFile; }
+    QVariantMap chosenMainFiles() const;
+    // Makes a file the main one for its folder and those below, for the
+    // files there that are no document of their own; choosing it again
+    // takes the choice back.
+    Q_INVOKABLE void chooseMainFile(const QString &path);
+    // The file chosen for the nearest folder holding the path, if any.
+    static QString chosenMainFor(const QString &path, const QVariantMap &chosen);
+    // What builds for the file being edited: a "% !TEX root" line, a
+    // \documentclass of its own, the file chosen in the tree, or the one
+    // findMainFile finds, in that order.
+    static QString mainFileFor(const QString &path, const QVariantMap &chosen);
     QString engine() const { return m_engine; }
 
     // The file being edited; the project's main file is found from it.

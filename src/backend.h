@@ -15,6 +15,7 @@
 
 #include "gitstatus.h"
 #include "latexbuild.h"
+#include "latexproject.h"
 
 class LatexHighlighter;
 class QFont;
@@ -169,6 +170,12 @@ public:
     Q_INVOKABLE void replaceRange(int start, int end, const QString &text);
     Q_INVOKABLE void replaceAll(const QString &query, const QString &replacement);
     Q_INVOKABLE bool insideVerbatim(int position) const;
+    // The argument being completed at a caret: {kind, start, query}, or an
+    // empty map outside \ref{}, \cite{}, \begin{}, \input{} and the like.
+    Q_INVOKABLE QVariantMap completionContext(int position) const;
+    // Reads the project again (only the files that changed) before a menu.
+    Q_INVOKABLE void refreshCompletions();
+    Q_INVOKABLE QVariantList completions(const QString &kind, const QString &query) const;
     Q_INVOKABLE QVariantMap windowGeometry() const;
     Q_INVOKABLE void saveWindowGeometry(int x, int y, int width, int height, bool maximized);
     Q_INVOKABLE void documentFontChanged();
@@ -286,6 +293,7 @@ private:
     bool m_gitAgain = false;
     QFileSystemModel *m_fileModel = nullptr;
     LatexBuild m_build;
+    LatexProject m_project;
     QString m_editorFont;
     QFileSystemWatcher m_themeWatcher;
     QTimer m_themeReloadTimer;
