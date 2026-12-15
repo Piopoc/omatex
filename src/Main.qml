@@ -1546,7 +1546,10 @@ ApplicationWindow {
 
                 Text {
                     anchors.left: parent.left
+                    anchors.right: parent.right
                     anchors.top: parent.top
+                    // Wraps like the text would in a narrow column.
+                    wrapMode: Text.Wrap
                     text: "% " + qsTr("Start writing, or press Ctrl+T for a template")
                     visible: editor.length === 0 && !editor.activeFocus
                     color: win.mutedColor
