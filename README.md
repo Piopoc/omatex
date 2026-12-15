@@ -49,6 +49,12 @@ Omarchy's Markdown writer, and keeps its look, theme and keyboard feel.
   logic and sets, accents and delimiters, searchable by name in English or
   Italian ("alpha", "freccia", "reali"); a symbol goes in as its command,
   inside `$…$` when the caret is in the text, and says which package it needs.
+- Folding: the arrows left of the text fold an environment (all but its
+  `\begin` and `\end` lines) or a section (up to the next as high), and a
+  pill says how many lines are hidden; Ctrl+Shift+F folds or unfolds where
+  the caret is, Ctrl+Shift+A unfolds everything. Folds only hide: the file
+  keeps every line, the arrow keys step over a fold, and a search, a jump or
+  an edit that reaches hidden lines opens it.
 - Outline (Ctrl+Shift+O): the project's chapters and sections in reading
   order, through its `\input` files, under the tree when both are open; the
   one the caret is in stands out, and a click goes there.
@@ -64,6 +70,7 @@ Omarchy's Markdown writer, and keeps its look, theme and keyboard feel.
 | Ctrl+T | LaTeX tips |
 | Ctrl+Shift+O | Outline |
 | Ctrl+M | Symbol palette |
+| Ctrl+Shift+F / Ctrl+Shift+A | Fold or unfold here / Unfold all |
 | Ctrl+click on the PDF | Go to the source |
 | Ctrl+B / Ctrl+I | `\textbf{…}` / `\emph{…}` |
 | Ctrl+K | `\href{…}{…}` |

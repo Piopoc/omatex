@@ -349,6 +349,37 @@ ApplicationWindow {
         return true;
     }
 
+    // Folding: what can fold, refreshed a moment after typing and at once
+    // when lines hide or show; foldLayout bumps when lines move.
+    property var foldList: []
+    property int foldLayout: 0
+    property int lastCaret: 0
+
+    function refreshFolds() {
+        foldTimer.stop();
+        foldList = backend.foldRanges();
+        ++foldLayout;
+    }
+
+    function foldAtCaret() {
+        if (backend.unfoldAt(editor.cursorPosition))
+            return;
+        var caret = backend.foldAt(editor.cursorPosition);
+        if (caret >= 0)
+            editor.cursorPosition = caret;
+    }
+
+    Timer {
+        id: foldTimer
+        interval: 300
+        onTriggered: win.refreshFolds()
+    }
+
+    Connections {
+        target: backend
+        function onFoldsChanged() { win.refreshFolds(); }
+    }
+
     function openGitPanel() {
         backend.refreshGit();
         gitPanel.commands = backend.gitCommands();
@@ -653,6 +684,18 @@ ApplicationWindow {
     }
 
     Shortcut {
+        sequence: "Ctrl+Shift+F"
+        enabled: win.appShortcuts
+        onActivated: win.foldAtCaret()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Shift+A"
+        enabled: win.appShortcuts
+        onActivated: backend.unfoldAll()
+    }
+
+    Shortcut {
         sequence: "Ctrl+M"
         enabled: win.appShortcuts
         onActivated: symbolPalette.open()
@@ -807,6 +850,8 @@ ApplicationWindow {
         // Inserting the file leaves the caret at its end; start at the top.
         function onFileOpened() {
             win.closeSlash();
+            win.lastCaret = 0;
+            win.refreshFolds();
             win.refreshOutline();
             editor.cursorPosition = 0;
             editorFlick.scrollTo(0);
@@ -1207,6 +1252,16 @@ ApplicationWindow {
                 }
                 onCursorRectangleChanged: editorFlick.ensureCursorVisible()
                 onCursorPositionChanged: {
+                    // Arrows step over a fold; anything else landing in one opens it.
+                    var landing = backend.stepOverFold(win.lastCaret, cursorPosition);
+                    if (landing >= 0 && selectionStart === selectionEnd) {
+                        win.lastCaret = landing;
+                        cursorPosition = landing;
+                        return;
+                    }
+                    if (landing === -2)
+                        backend.unfoldAt(cursorPosition);
+                    win.lastCaret = cursorPosition;
                     backend.setCaretPosition(cursorPosition);
                     if (win.outlineOpen)
                         win.caretLine = backend.lineAt(cursorPosition);
@@ -1214,6 +1269,9 @@ ApplicationWindow {
                     win.updateCompletion(false);
                 }
                 onFontChanged: backend.documentFontChanged()
+                // Fold arrows follow lines that wrap anew or grow with the zoom.
+                onWidthChanged: ++win.foldLayout
+                onContentHeightChanged: ++win.foldLayout
 
                 // The document's own characters, where `text` turns non-breaking
                 // spaces into spaces; read this for text that is written back.
@@ -1476,6 +1534,7 @@ ApplicationWindow {
                     win.updateSlash();
                     // Once the caret has followed the edit.
                     Qt.callLater(win.updateCompletion, true);
+                    foldTimer.restart();
                     if (win.outlineOpen)
                         outlineTimer.restart();
                     if (win.searchUpdating)
@@ -1590,6 +1649,81 @@ ApplicationWindow {
                 Component.onCompleted: {
                     backend.attachDocument(textDocument);
                     forceActiveFocus();
+                }
+            }
+
+            // Fold arrows in the margin left of the text, and a pill after a
+            // folded line saying how much it hides.
+            Repeater {
+                model: win.foldList
+
+                Item {
+                    id: fold
+                    required property var modelData
+                    readonly property rect lineBox: {
+                        win.foldLayout;
+                        return editor.positionToRectangle(modelData.position);
+                    }
+                    readonly property rect endBox: {
+                        win.foldLayout;
+                        return editor.positionToRectangle(modelData.lineEnd);
+                    }
+                    visible: !modelData.hidden
+                    x: editor.x - width - win.scaledSize(6)
+                    y: editor.y + lineBox.y
+                    width: win.scaledSize(18)
+                    height: lineBox.height
+
+                    Text {
+                        objectName: "foldArrow"
+                        anchors.centerIn: parent
+                        // One chevron, turned down while open.
+                        text: "›"
+                        rotation: fold.modelData.folded ? 0 : 90
+                        color: fold.modelData.folded ? backend.themeAccent : win.mutedColor
+                        opacity: fold.modelData.folded || arrowHover.hovered ? 1 : 0.5
+                        font.family: backend.editorFont
+                        font.weight: Font.DemiBold
+                        font.pixelSize: Math.round(fold.lineBox.height * 0.75)
+                    }
+
+                    HoverHandler {
+                        id: arrowHover
+                        cursorShape: Qt.PointingHandCursor
+                    }
+
+                    TapHandler {
+                        onTapped: backend.toggleFold(fold.modelData.start)
+                    }
+
+                    Rectangle {
+                        objectName: "foldPill"
+                        visible: fold.modelData.folded
+                        x: editor.x + fold.endBox.x + win.scaledSize(8) - fold.x
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: pillText.implicitWidth + win.scaledSize(14)
+                        height: Math.round(fold.lineBox.height * 0.72)
+                        radius: height / 2
+                        color: pillHover.hovered ? Qt.alpha(backend.themeAccent, 0.3) : Qt.alpha(win.textColor, 0.08)
+
+                        Text {
+                            id: pillText
+                            anchors.centerIn: parent
+                            text: qsTr("⋯ %n lines", "", fold.modelData.end - fold.modelData.start)
+                            color: win.mutedColor
+                            font.family: backend.editorFont
+                            font.pixelSize: win.scaledSize(11)
+                        }
+
+                        HoverHandler {
+                            id: pillHover
+                            cursorShape: Qt.PointingHandCursor
+                        }
+
+                        TapHandler {
+                            onTapped: backend.toggleFold(fold.modelData.start)
+                        }
+                    }
                 }
             }
         }

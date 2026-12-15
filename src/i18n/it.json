@@ -119,6 +119,7 @@
   "Find": "Trova",
   "Find & Replace": "Trova e sostituisci",
   "Fit": "Adatta",
+  "Fold or Unfold Here": "Ripiega o espandi qui",
   "Font": "Carattere",
   "Fullscreen": "Schermo intero",
   "Function names stay upright": "I nomi delle funzioni restano dritti",
@@ -237,10 +238,16 @@
   "Toggle Outline": "Mostra/nascondi struttura",
   "Toggle Terminal": "Mostra/nascondi terminale",
   "Undo": "Annulla",
+  "Unfold All": "Espandi tutto",
   "Unsaved changes": "Modifiche non salvate",
   "Untitled": "Senza titolo",
   "Use as Main File": "Usa come File Principale",
   "What maketitle prints": "Ciò che maketitle stampa",
   "Where the float may go: here, top, bottom, own page": "Dove può andare il float: qui, in alto, in basso, pagina a sé",
-  "Words inside a formula, upright and spaced": "Parole dentro una formula, dritte e spaziate"
+  "Words inside a formula, upright and spaced": "Parole dentro una formula, dritte e spaziate",
+  "⋯ %n lines": {
+    "one": "⋯ %n riga",
+    "many": "⋯ %n righe",
+    "other": "⋯ %n righe"
+  }
 }

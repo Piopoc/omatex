@@ -372,8 +372,10 @@ void Backend::attachDocument(QObject *textDocument) {
 
     // Qt Quick draws only the visible part of a long text, but turns that on
     // only for text set through TextEdit.text, never through its document.
-    if (auto *editor = qobject_cast<QQuickItem *>(quickDocument->parent()))
+    if (auto *editor = qobject_cast<QQuickItem *>(quickDocument->parent())) {
         editor->setFlag(QQuickItem::ItemObservesViewport);
+        m_editorItem = editor;
+    }
 
     m_document = quickDocument->textDocument();
     m_lastDocumentText = currentDocumentText();
@@ -384,6 +386,32 @@ void Backend::attachDocument(QObject *textDocument) {
 
     connect(m_document, &QTextDocument::contentsChange, this,
             [this](int position, int, int charsAdded) {
+                if (m_redrawingFolds)
+                    return;
+                // An edit in or next to hidden lines shows them: no change
+                // goes unseen, and new lines never land amid hidden ones.
+                if (m_document) {
+                    bool shown = false;
+                    QTextBlock block = m_document->findBlock(position);
+                    const QTextBlock last = m_document->findBlock(position + charsAdded);
+                    // New lines next to hidden ones would sit amid them.
+                    if (block != last) {
+                        const QTextBlock above = block.previous();
+                        const QTextBlock below = last.next();
+                        if (above.isValid() && !above.isVisible())
+                            shown = showHiddenRun(above) || shown;
+                        if (below.isValid() && !below.isVisible())
+                            shown = showHiddenRun(below) || shown;
+                    }
+                    for (; block.isValid(); block = block.next()) {
+                        if (!block.isVisible())
+                            shown = showHiddenRun(block) || shown;
+                        if (block == last)
+                            break;
+                    }
+                    if (shown)
+                        redrawFolds();
+                }
                 if (m_formattingTypography || m_loading)
                     return;
                 m_lastChangePos = position;
@@ -2255,4 +2283,153 @@ QVariantMap Backend::importImages(const QVariantList &urls, int position) {
     return {{QStringLiteral("body"), body},
             {QStringLiteral("paths"), placed},
             {QStringLiteral("status"), status}};
+}
+
+QVariantList Backend::foldRanges() const {
+    QVariantList list;
+    if (!m_document)
+        return list;
+    for (const LatexProject::FoldRange &range : LatexProject::foldRanges(m_document->toPlainText())) {
+        const QTextBlock line = m_document->findBlockByNumber(range.start - 1);
+        const QTextBlock first = line.next();
+        list.append(QVariantMap{{QStringLiteral("start"), range.start},
+                                {QStringLiteral("end"), range.end},
+                                {QStringLiteral("kind"), range.kind},
+                                {QStringLiteral("folded"), first.isValid() && !first.isVisible()},
+                                // Under an outer fold, nothing of it shows.
+                                {QStringLiteral("hidden"), !line.isVisible()},
+                                {QStringLiteral("position"), line.position()},
+                                {QStringLiteral("lineEnd"), line.position() + line.length() - 1}});
+    }
+    return list;
+}
+
+void Backend::setLinesVisible(int first, int last, bool visible) {
+    if (!m_document || last < first)
+        return;
+    const QTextBlock from = m_document->findBlockByNumber(first - 1);
+    QTextBlock block = from;
+    QTextBlock to = from;
+    for (int line = first; block.isValid() && line <= last; ++line, block = block.next()) {
+        block.setVisible(visible);
+        to = block;
+    }
+    if (!from.isValid())
+        return;
+    // The layout takes the change from here; the editor redraws on
+    // foldsChanged, as it keeps its own copy of what it drew.
+    m_document->markContentsDirty(from.position(), to.position() + to.length() - from.position());
+    redrawFolds();
+}
+
+void Backend::redrawFolds() {
+    if (m_editorItem) {
+        const QVariant margin = m_editorItem->property("textMargin");
+        m_redrawingFolds = true;
+        m_editorItem->setProperty("textMargin", margin.toReal() + 0.01);
+        m_editorItem->setProperty("textMargin", margin);
+        m_redrawingFolds = false;
+    }
+    emit foldsChanged();
+}
+
+bool Backend::showHiddenRun(const QTextBlock &inside) {
+    if (!m_document || !inside.isValid() || inside.isVisible())
+        return false;
+    QTextBlock first = inside;
+    while (first.previous().isValid() && !first.previous().isVisible())
+        first = first.previous();
+    QTextBlock last = inside;
+    while (last.next().isValid() && !last.next().isVisible())
+        last = last.next();
+    for (QTextBlock block = first; block.isValid(); block = block.next()) {
+        block.setVisible(true);
+        if (block == last)
+            break;
+    }
+    m_document->markContentsDirty(first.position(), last.position() + last.length() - first.position());
+    return true;
+}
+
+bool Backend::toggleFold(int line) {
+    for (const QVariant &value : foldRanges()) {
+        const QVariantMap range = value.toMap();
+        if (range.value(QStringLiteral("start")).toInt() != line)
+            continue;
+        const bool folded = range.value(QStringLiteral("folded")).toBool();
+        setLinesVisible(line + 1, range.value(QStringLiteral("end")).toInt(), folded);
+        return true;
+    }
+    return false;
+}
+
+int Backend::foldAt(int position) {
+    if (!m_document)
+        return -1;
+    const int line = m_document->findBlock(qBound(0, position, m_document->characterCount() - 1)).blockNumber() + 1;
+    // The innermost open range around the line, its own line included.
+    QVariantMap best;
+    for (const QVariant &value : foldRanges()) {
+        const QVariantMap range = value.toMap();
+        const int start = range.value(QStringLiteral("start")).toInt();
+        const int end = range.value(QStringLiteral("end")).toInt();
+        if (start <= line && line <= end && !range.value(QStringLiteral("folded")).toBool()
+                && (best.isEmpty() || start >= best.value(QStringLiteral("start")).toInt()))
+            best = range;
+    }
+    if (best.isEmpty())
+        return -1;
+    const int start = best.value(QStringLiteral("start")).toInt();
+    setLinesVisible(start + 1, best.value(QStringLiteral("end")).toInt(), false);
+    const QTextBlock kept = m_document->findBlockByNumber(start - 1);
+    return kept.position() + kept.length() - 1;
+}
+
+bool Backend::unfoldAt(int position) {
+    if (!m_document)
+        return false;
+    const QTextBlock block = m_document->findBlock(qBound(0, position, m_document->characterCount() - 1));
+    const bool shown = showHiddenRun(block.isVisible() ? block.next() : block);
+    if (shown)
+        redrawFolds();
+    return shown;
+}
+
+void Backend::unfoldAll() {
+    if (!m_document)
+        return;
+    bool shown = false;
+    for (QTextBlock block = m_document->begin(); block.isValid(); block = block.next()) {
+        if (!block.isVisible()) {
+            block.setVisible(true);
+            shown = true;
+        }
+    }
+    if (shown) {
+        m_document->markContentsDirty(0, m_document->characterCount());
+        redrawFolds();
+    }
+}
+
+int Backend::stepOverFold(int from, int to) const {
+    if (!m_document)
+        return -1;
+    const QTextBlock target = m_document->findBlock(qBound(0, to, m_document->characterCount() - 1));
+    if (!target.isValid() || target.isVisible())
+        return -1;
+    QTextBlock before = target;
+    while (before.isValid() && !before.isVisible())
+        before = before.previous();
+    QTextBlock after = target;
+    while (after.isValid() && !after.isVisible())
+        after = after.next();
+    const QTextBlock origin = m_document->findBlock(qBound(0, from, m_document->characterCount() - 1));
+    // A step of one character in from the line above goes on below, and
+    // back; Up and Down never land here, as Qt moves them over hidden
+    // lines itself. Longer moves are jumps, and open the fold.
+    if (origin == before && to == from + 1 && after.isValid())
+        return after.position();
+    if (origin == after && to == from - 1 && before.isValid())
+        return before.position() + before.length() - 1;
+    return -2;
 }

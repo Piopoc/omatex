@@ -19,6 +19,8 @@
 
 class LatexHighlighter;
 class QFont;
+class QQuickItem;
+class QTextBlock;
 class QTextDocument;
 class QWindow;
 class QLockFile;
@@ -194,6 +196,23 @@ public:
     // What to write for images at paths relative to the main file: whole
     // figures, or just the pictures when already inside one.
     static QString figureBody(const QStringList &paths, bool inFigure, bool lineBefore, bool lineAfter);
+
+    // Folding hides lines of the text without changing it: {start, end,
+    // kind, folded} for each environment and section that can fold, lines
+    // counted from 1, start + 1 … end hidden when folded.
+    Q_INVOKABLE QVariantList foldRanges() const;
+    Q_INVOKABLE bool toggleFold(int line);
+    // Folds the innermost range around a position; gives where the caret
+    // goes, the end of the line left in sight, or -1 when nothing folds.
+    Q_INVOKABLE int foldAt(int position);
+    // Shows the hidden lines around a position, or folded under its line.
+    Q_INVOKABLE bool unfoldAt(int position);
+    Q_INVOKABLE void unfoldAll();
+    // Where a caret moving from one position to another should land: past
+    // a fold when it stepped one character in from a line beside it; -1 when the
+    // target is in sight, -2 when it is hidden and the fold should open,
+    // as for a search or a jump.
+    Q_INVOKABLE int stepOverFold(int from, int to) const;
     static QVariantList tipsFor(const QString &place);
     Q_INVOKABLE QVariantMap windowGeometry() const;
     Q_INVOKABLE void saveWindowGeometry(int x, int y, int width, int height, bool maximized);
@@ -217,6 +236,8 @@ signals:
     void gitChanged();
     void saveFailed();
     void openDialogRequested();
+    // Lines were hidden or shown: the editor redraws.
+    void foldsChanged();
     void saveDialogRequested(const QUrl &suggestedUrl);
     void saveSucceeded();
     void fileOpened();
@@ -303,6 +324,14 @@ private:
     int m_columnChars = 65;
     void updateTreeRoot();
     void updateIssueLines();
+    void setLinesVisible(int first, int last, bool visible);
+    bool showHiddenRun(const QTextBlock &inside);
+    // The editor keeps its own drawing of the text: a margin change has
+    // it lay out and draw again, height included. That change reaches
+    // contentsChange as an edit of everything, which must not open folds.
+    void redrawFolds();
+    QPointer<QQuickItem> m_editorItem;
+    bool m_redrawingFolds = false;
     void writeTerminalScheme();
     QString m_repoRoot;
     QString m_treeRoot;

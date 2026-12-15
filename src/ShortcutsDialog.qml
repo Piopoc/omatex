@@ -39,6 +39,8 @@ Dialog {
         { key: "Ctrl+\\", desc: qsTr("Toggle File Tree") },
         { key: "Ctrl+Shift+O", desc: qsTr("Toggle Outline") },
         { key: "Ctrl+M", desc: qsTr("Insert Symbol") },
+        { key: "Ctrl+Shift+F", desc: qsTr("Fold or Unfold Here") },
+        { key: "Ctrl+Shift+A", desc: qsTr("Unfold All") },
         { key: "Ctrl+J", desc: qsTr("Toggle Terminal") },
         { key: "Ctrl+H", desc: qsTr("Git Commands") },
         { key: "Ctrl+Shift+W", desc: qsTr("Change Text Width") },

@@ -54,6 +54,16 @@ public:
     static QList<OutlineItem> outlineItems(const QString &text);
     // "Ring $R$ and \emph{ideals}" → "Ring $R$ and ideals".
     static QString plainTitle(const QString &title);
+
+    // What can fold: an environment hides the lines between its \begin and
+    // \end, a section those up to the next one as high or higher. Lines
+    // count from 1; a fold shows `start` and hides start + 1 … end.
+    struct FoldRange {
+        int start = 0;
+        int end = 0;
+        QString kind;  // "environment" or "section"
+    };
+    static QList<FoldRange> foldRanges(const QString &text);
     // Matches first by prefix, then anywhere, case ignored; each as
     // {label, note} for the completion menu.
     static QVariantList filter(const QList<Entry> &entries, const QString &query, int limit = 60);

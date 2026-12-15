@@ -3295,6 +3295,113 @@ private slots:
         QGuiApplication::clipboard()->clear();
     }
 
+    void findsWhatCanFold() {
+        const QString text = QStringLiteral(
+            "\\documentclass{article}\n"          // 1
+            "\\begin{document}\n"                 // 2
+            "\\section{One}\n"                    // 3
+            "Text.\n"                             // 4
+            "\\begin{itemize}\n"                  // 5
+            "  \\item a % \\end{itemize}\n"       // 6
+            "  \\begin{enumerate}\\item b\\end{enumerate}\n" // 7
+            "\\end{itemize}\n"                    // 8
+            "\n"                                  // 9
+            "\\subsection{One.one}\n"             // 10
+            "\\begin{verbatim}\n\\section{No}\n\\end{verbatim}\n" // 11-13
+            "\\section{Two}\n"                    // 14
+            "Last.\n"                             // 15
+            "\\end{document}\n");                 // 16
+        QList<QList<QVariant>> found;
+        for (const LatexProject::FoldRange &range : LatexProject::foldRanges(text))
+            found.append({range.start, range.end, range.kind});
+        const QList<QList<QVariant>> expected{
+            {3, 13, QStringLiteral("section")},
+            {5, 7, QStringLiteral("environment")},
+            {10, 13, QStringLiteral("section")},
+            {11, 12, QStringLiteral("environment")},
+            {14, 15, QStringLiteral("section")}};
+        QCOMPARE(found, expected);
+    }
+
+    void foldsAndUnfoldsLines() {
+        Backend backend;
+        const auto forgetDraft = qScopeGuard([&backend] { backend.discardRecovery(); });
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../src/Main.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QScopedPointer<QObject> object(component.create());
+        auto *window = qobject_cast<QQuickWindow *>(object.data());
+        QVERIFY(window);
+        window->resize(1000, 800);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QObject *editor = window->findChild<QObject *>(QStringLiteral("sourceEditor"));
+        QVERIFY(editor);
+        qobject_cast<QQuickItem *>(editor)->forceActiveFocus();
+        const QString text = QStringLiteral(
+            "\\section{One}\na\nb\nc\nd\n\n\\section{Two}\ne\n\\begin{itemize}\n\\item f\n\\item g\n\\end{itemize}\nh\n");
+        editor->setProperty("text", text);
+        QMetaObject::invokeMethod(window, "refreshFolds");
+        QCOMPARE(window->property("foldList").toList().size(), 3);
+
+        const auto top = [&](const QString &line) {
+            QRectF box;
+            QMetaObject::invokeMethod(editor, "positionToRectangle", Q_RETURN_ARG(QRectF, box),
+                                      Q_ARG(int, int(editor->property("text").toString().indexOf(line))));
+            return box.y();
+        };
+        const qreal twoBefore = top(QStringLiteral("\\section{Two}"));
+        const qreal heightBefore = editor->property("contentHeight").toReal();
+
+        // Folding "One" hides a … d; the text stays as it was.
+        QVERIFY(backend.toggleFold(1));
+        QTRY_VERIFY(top(QStringLiteral("\\section{Two}")) < twoBefore);
+        QTRY_VERIFY(editor->property("contentHeight").toReal() < heightBefore);
+        QCOMPARE(editor->property("text").toString(), text);
+        QTRY_VERIFY(window->property("foldList").toList().at(0).toMap().value(QStringLiteral("folded")).toBool());
+
+        // Down from its line steps over the fold, up comes back.
+        editor->setProperty("cursorPosition", 3);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTRY_COMPARE(backend.lineAt(editor->property("cursorPosition").toInt()), 6);
+        QTest::keyClick(window, Qt::Key_Up);
+        QTRY_COMPARE(backend.lineAt(editor->property("cursorPosition").toInt()), 1);
+        // So do Right from the end of its line and Left back.
+        QTest::keyClick(window, Qt::Key_End);
+        QTest::keyClick(window, Qt::Key_Right);
+        QTRY_COMPARE(backend.lineAt(editor->property("cursorPosition").toInt()), 6);
+        QTest::keyClick(window, Qt::Key_Left);
+        QTRY_COMPARE(editor->property("cursorPosition").toInt(), 13);
+        QVERIFY(window->property("foldList").toList().at(0).toMap().value(QStringLiteral("folded")).toBool());
+
+        // A jump into it, as a search makes, opens it.
+        QMetaObject::invokeMethod(window, "goToLine", Q_ARG(QVariant, 3));
+        QTRY_VERIFY(!window->property("foldList").toList().at(0).toMap().value(QStringLiteral("folded")).toBool());
+        QTRY_COMPARE(top(QStringLiteral("\\section{Two}")), twoBefore);
+
+        // Ctrl+Shift+F folds the innermost range around the caret: the list.
+        editor->setProperty("cursorPosition", int(text.indexOf(QStringLiteral("\\item g"))));
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(window->property("foldList").toList().at(2).toMap().value(QStringLiteral("folded")).toBool());
+        QCOMPARE(backend.lineAt(editor->property("cursorPosition").toInt()), 9);
+        // Enter at the end of its line opens it, so the new line is in sight.
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!window->property("foldList").toList().at(2).toMap().value(QStringLiteral("folded")).toBool());
+
+        // Ctrl+Shift+A shows everything.
+        QVERIFY(backend.toggleFold(1));
+        QVERIFY(backend.toggleFold(7));
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
+        const auto anyFolded = [&] {
+            const QVariantList folds = window->property("foldList").toList();
+            return std::any_of(folds.cbegin(), folds.cend(), [](const QVariant &range) {
+                return range.toMap().value(QStringLiteral("folded")).toBool();
+            });
+        };
+        QTRY_VERIFY(!anyFolded());
+    }
+
     void readsTheSections() {
         const QList<LatexProject::OutlineItem> items = LatexProject::outlineItems(QStringLiteral(
             "\\chapter{Rings}\n"

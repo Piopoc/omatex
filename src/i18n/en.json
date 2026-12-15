@@ -110,6 +110,7 @@
   "Find": "Find",
   "Find & Replace": "Find & Replace",
   "Fit": "Fit",
+  "Fold or Unfold Here": "Fold or Unfold Here",
   "Font": "Font",
   "Fullscreen": "Fullscreen",
   "Function names stay upright": "Function names stay upright",
@@ -229,10 +230,15 @@
   "Toggle Outline": "Toggle Outline",
   "Toggle Terminal": "Toggle Terminal",
   "Undo": "Undo",
+  "Unfold All": "Unfold All",
   "Unsaved changes": "Unsaved changes",
   "Untitled": "Untitled",
   "Use as Main File": "Use as Main File",
   "What maketitle prints": "What maketitle prints",
   "Where the float may go: here, top, bottom, own page": "Where the float may go: here, top, bottom, own page",
-  "Words inside a formula, upright and spaced": "Words inside a formula, upright and spaced"
+  "Words inside a formula, upright and spaced": "Words inside a formula, upright and spaced",
+  "⋯ %n lines": {
+    "one": "⋯ %n line",
+    "other": "⋯ %n lines"
+  }
 }

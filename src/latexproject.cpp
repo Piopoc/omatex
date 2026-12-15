@@ -523,3 +523,80 @@ QString LatexProject::plainTitle(const QString &title) {
     }
     return result.simplified();
 }
+
+QList<LatexProject::FoldRange> LatexProject::foldRanges(const QString &text) {
+    static const QRegularExpression environment(QStringLiteral("\\\\(begin|end)\\{([^}]+)\\}"));
+    static const QRegularExpression verbatimBegin(QStringLiteral("\\\\begin\\{(?:verbatim|lstlisting|minted)\\*?\\}"));
+    static const QRegularExpression verbatimEnd(QStringLiteral("\\\\end\\{(?:verbatim|lstlisting|minted)\\*?\\}"));
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    QList<FoldRange> ranges;
+    struct Open {
+        QString name;
+        int line;
+    };
+    QList<Open> open;
+    int documentEnd = int(lines.size());
+    bool verbatim = false;
+    for (qsizetype n = 0; n < lines.size(); ++n) {
+        QString line = lines.at(n);
+        const int number = int(n) + 1;
+        if (verbatim) {
+            // Its end still closes the verbatim environment's fold.
+            if (!verbatimEnd.match(line).hasMatch())
+                continue;
+            verbatim = false;
+        }
+        const qsizetype comment = commentStart(line);
+        if (comment >= 0)
+            line = line.left(comment);
+        auto matches = environment.globalMatch(line);
+        while (matches.hasNext()) {
+            const QRegularExpressionMatch match = matches.next();
+            const QString name = match.captured(2);
+            if (match.captured(1) == QLatin1String("begin")) {
+                open.append({name, number});
+                continue;
+            }
+            if (name == QLatin1String("document"))
+                documentEnd = number - 1;
+            // An \end closes the nearest \begin of its name; unclosed ones
+            // inside it were mistakes, and fold nothing.
+            for (qsizetype i = open.size() - 1; i >= 0; --i) {
+                if (open.at(i).name != name)
+                    continue;
+                const int start = open.at(i).line;
+                open.resize(i);
+                if (number - start >= 2 && name != QLatin1String("document"))
+                    ranges.append({start, number - 1, QStringLiteral("environment")});
+                break;
+            }
+        }
+        if (verbatimBegin.match(line).hasMatch() && !verbatimEnd.match(line).hasMatch())
+            verbatim = true;
+    }
+
+    QList<OutlineItem> headings;
+    for (const OutlineItem &item : outlineItems(text)) {
+        // Frames fold as environments.
+        if (item.level >= 0 && !lines.value(item.line - 1).contains(QLatin1String("\\frametitle")))
+            headings.append(item);
+    }
+    for (qsizetype i = 0; i < headings.size(); ++i) {
+        int end = documentEnd;
+        for (qsizetype j = i + 1; j < headings.size(); ++j) {
+            if (headings.at(j).level <= headings.at(i).level) {
+                end = headings.at(j).line - 1;
+                break;
+            }
+        }
+        // Blank lines before what follows stay in sight.
+        while (end > headings.at(i).line && lines.value(end - 1).trimmed().isEmpty())
+            --end;
+        if (end > headings.at(i).line)
+            ranges.append({headings.at(i).line, end, QStringLiteral("section")});
+    }
+    std::sort(ranges.begin(), ranges.end(), [](const FoldRange &a, const FoldRange &b) {
+        return a.start != b.start ? a.start < b.start : a.end > b.end;
+    });
+    return ranges;
+}
