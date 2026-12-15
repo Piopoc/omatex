@@ -70,6 +70,7 @@ QUrl LatexBuild::pdfUrl() const {
 
 namespace {
 const QString chosenSetting = QStringLiteral("build/mainFiles");
+const QString engineSetting = QStringLiteral("build/engines");
 }
 
 QVariantMap LatexBuild::chosenMainFiles() const {
@@ -118,6 +119,35 @@ void LatexBuild::chooseMainFile(const QString &path) {
     request();
 }
 
+QString LatexBuild::engineChoice() const {
+    const QString chosen = QSettings().value(engineSetting).toMap().value(m_mainFile).toString();
+    return chosen.isEmpty() ? QStringLiteral("auto") : chosen;
+}
+
+QString LatexBuild::detectedEngine() const {
+    return m_mainFile.isEmpty() ? QStringLiteral("pdflatex") : engineFor(readText(m_mainFile));
+}
+
+void LatexBuild::chooseEngine(const QString &engine) {
+    if (m_mainFile.isEmpty() || engine == engineChoice())
+        return;
+    QVariantMap engines = QSettings().value(engineSetting).toMap();
+    if (engine == QLatin1String("pdflatex") || engine == QLatin1String("xelatex")
+            || engine == QLatin1String("lualatex"))
+        engines.insert(m_mainFile, engine);
+    else
+        engines.remove(m_mainFile);
+    QSettings().setValue(engineSetting, engines);
+    emit engineChanged();
+    // Another engine writes other auxiliary files; start clean.
+    compileFromScratch();
+}
+
+void LatexBuild::compileFromScratch() {
+    m_clean = true;
+    compile();
+}
+
 void LatexBuild::setSourceFile(const QString &path) {
     m_sourceFile = path;
     const QString main = path.isEmpty() ? QString() : mainFileFor(path, chosenMainFiles());
@@ -127,6 +157,7 @@ void LatexBuild::setSourceFile(const QString &path) {
     m_errors.clear();
     m_issues.clear();
     emit mainFileChanged();
+    emit engineChanged();
     emit pdfChanged();
     setState(QStringLiteral("idle"));
 }
@@ -148,13 +179,19 @@ void LatexBuild::compile() {
     }
 
     // A "% !TEX root" line added since opening, or a new main file, counts.
-    const QString main = findMainFile(m_sourceFile);
+    const QString main = mainFileFor(m_sourceFile, chosenMainFiles());
     if (main != m_mainFile) {
         m_mainFile = main;
         emit mainFileChanged();
+        emit engineChanged();
     }
     const QFileInfo info(m_mainFile);
-    m_engine = engineFor(readText(m_mainFile));
+    const QString chosen = engineChoice();
+    m_engine = chosen == QLatin1String("auto") ? engineFor(readText(m_mainFile)) : chosen;
+    if (m_clean) {
+        m_clean = false;
+        QDir(info.absoluteDir().filePath(QStringLiteral(".omatex"))).removeRecursively();
+    }
 
     auto *process = new QProcess(this);
     m_process = process;

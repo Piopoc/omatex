@@ -29,6 +29,11 @@ class LatexBuild : public QObject {
     // The main files chosen from the file tree, folder to file.
     Q_PROPERTY(QVariantMap chosenMainFiles READ chosenMainFiles NOTIFY mainFileChanged)
     Q_PROPERTY(QString engine READ engine NOTIFY stateChanged)
+    // auto, or the engine chosen for this main file: pdflatex, xelatex or
+    // lualatex. A choice wins over "% !TEX program" and the packages.
+    Q_PROPERTY(QString engineChoice READ engineChoice NOTIFY engineChanged)
+    // What auto picks for the main file as it is now.
+    Q_PROPERTY(QString detectedEngine READ detectedEngine NOTIFY engineChanged)
 
 public:
     explicit LatexBuild(QObject *parent = nullptr);
@@ -53,6 +58,12 @@ public:
     // findMainFile finds, in that order.
     static QString mainFileFor(const QString &path, const QVariantMap &chosen);
     QString engine() const { return m_engine; }
+    QString engineChoice() const;
+    QString detectedEngine() const;
+    Q_INVOKABLE void chooseEngine(const QString &engine);
+    // Throws the auxiliary files away and builds again, for when they have
+    // got out of step with the sources (a bibliography gone wrong, say).
+    Q_INVOKABLE void compileFromScratch();
 
     // The file being edited; the project's main file is found from it.
     // An empty path leaves nothing to build.
@@ -93,6 +104,7 @@ signals:
     void stateChanged();
     void pdfChanged();
     void mainFileChanged();
+    void engineChanged();
 
 private:
     void setState(const QString &state);
@@ -107,6 +119,7 @@ private:
     int m_pdfRevision = 0;
     qint64 m_startedAt = 0;
     bool m_again = false;
+    bool m_clean = false;
     QPointer<QProcess> m_process;
     QTimer m_delay;
 };

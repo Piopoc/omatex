@@ -1523,6 +1523,14 @@ ApplicationWindow {
                 item.borderColor = Qt.binding(function() { return Qt.alpha(win.textColor, 0.08); });
                 item.errorActivated.connect(win.showError);
                 item.inverseRequested.connect(win.showPdfPlace);
+                item.engineChoice = Qt.binding(function() { return backend.build.engineChoice; });
+                item.detectedEngine = Qt.binding(function() { return backend.build.detectedEngine; });
+                item.compileFromScratchRequested.connect(function() {
+                    if (backend.modified)
+                        backend.save();
+                    backend.build.compileFromScratch();
+                });
+                item.engineRequested.connect(function(engine) { backend.build.chooseEngine(engine); });
             }
 
             // Drag the left edge to give the PDF more or less of the width.

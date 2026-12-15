@@ -22,6 +22,9 @@ Item {
     // points, shown for a moment.
     property var highlight: null
     property bool issuesOpen: false
+    // auto or an engine, and what auto picks.
+    property string engineChoice: "auto"
+    property string detectedEngine: "pdflatex"
     property bool hasFile: false
     property real textScale: 1
     property real scrollFactor: 2
@@ -45,6 +48,13 @@ Item {
     readonly property real scale: zoom > 0 ? zoom : fitScale
 
     signal errorActivated(var error)
+    signal compileFromScratchRequested()
+    signal engineRequested(string engine)
+
+    function engineName(engine) {
+        return engine === "xelatex" ? "XeLaTeX" : engine === "lualatex" ? "LuaLaTeX" : "pdfLaTeX";
+    }
+
     // Ctrl+click or double click on a page, in points from its top left.
     signal inverseRequested(int page, real x, real y)
 
@@ -218,10 +228,58 @@ Item {
             }
         }
 
+        // Build settings: the engine, and a build from scratch.
+        Label {
+            id: buildMenuButton
+            objectName: "buildMenuButton"
+            anchors.right: parent.right
+            anchors.rightMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            visible: pane.hasFile
+            text: "⋯"
+            width: pane.scaledSize(24)
+            horizontalAlignment: Text.AlignHCenter
+            color: buildMenuHover.hovered || buildMenu.opened ? pane.textColor : pane.mutedColor
+            font.pixelSize: pane.scaledSize(16)
+            HoverHandler {
+                id: buildMenuHover
+                cursorShape: Qt.PointingHandCursor
+            }
+            TapHandler {
+                onTapped: buildMenu.popup(buildMenuButton, 0, buildMenuButton.height)
+            }
+
+            Menu {
+                id: buildMenu
+                objectName: "buildMenu"
+                MenuItem {
+                    text: qsTr("Recompile from Scratch")
+                    onTriggered: pane.compileFromScratchRequested()
+                }
+                MenuSeparator {}
+                MenuItem {
+                    checkable: true
+                    checked: pane.engineChoice === "auto"
+                    text: qsTr("Automatic (%1)").arg(pane.engineName(pane.detectedEngine))
+                    onTriggered: pane.engineRequested("auto")
+                }
+                Repeater {
+                    model: ["pdflatex", "xelatex", "lualatex"]
+                    delegate: MenuItem {
+                        required property string modelData
+                        checkable: true
+                        checked: pane.engineChoice === modelData
+                        text: pane.engineName(modelData)
+                        onTriggered: pane.engineRequested(modelData)
+                    }
+                }
+            }
+        }
+
         Row {
             id: zoomControls
-            anchors.right: parent.right
-            anchors.rightMargin: 10
+            anchors.right: buildMenuButton.visible ? buildMenuButton.left : parent.right
+            anchors.rightMargin: 4
             anchors.verticalCenter: parent.verticalCenter
             spacing: 2
             visible: pane.ready

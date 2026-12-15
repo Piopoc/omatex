@@ -878,6 +878,50 @@ private slots:
         QCOMPARE(text.mid(caret - 7, 8), QStringLiteral("\\title{}"));
     }
 
+    void choosesTheEngineAndBuildsFromScratch() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir(dir.path()).mkpath(QStringLiteral(".omatex"));
+        QDir(dir.path()).mkpath(QStringLiteral("chap"));
+        writeFile(dir.filePath(QStringLiteral("main.tex")), "\\documentclass{article}\n\\begin{document}\n\\input{chap/a}\n\\end{document}\n");
+        writeFile(dir.filePath(QStringLiteral("other.tex")), "\\documentclass{article}\n\\usepackage{fontspec}\n\\begin{document}\\end{document}\n");
+        writeFile(dir.filePath(QStringLiteral("chap/a.tex")), "Text.");
+        writeFile(dir.filePath(QStringLiteral(".omatex/main.aux")), "stale");
+        const QString main = QDir::cleanPath(dir.filePath(QStringLiteral("main.tex")));
+        const QString other = QDir::cleanPath(dir.filePath(QStringLiteral("other.tex")));
+        const auto cleanup = qScopeGuard([] { QSettings().remove(QStringLiteral("build")); });
+
+        LatexBuild build;
+        build.setSourceFile(dir.filePath(QStringLiteral("chap/a.tex")));
+        QCOMPARE(build.mainFile(), main);
+        QCOMPARE(build.engineChoice(), QStringLiteral("auto"));
+        QCOMPARE(build.detectedEngine(), QStringLiteral("pdflatex"));
+
+        // A choice made in the tree holds when the build looks again.
+        build.chooseMainFile(other);
+        QCOMPARE(build.mainFile(), other);
+        QCOMPARE(build.detectedEngine(), QStringLiteral("xelatex"));
+        build.compile();
+        QCOMPARE(build.mainFile(), other);
+        QTRY_VERIFY_WITH_TIMEOUT(build.state() != QLatin1String("running"), 90000);
+        build.chooseMainFile(other);
+        QCOMPARE(build.mainFile(), main);
+
+        // Choosing an engine builds with it, from scratch.
+        QSignalSpy engineChanged(&build, &LatexBuild::engineChanged);
+        build.chooseEngine(QStringLiteral("lualatex"));
+        QCOMPARE(engineChanged.size(), 1);
+        QCOMPARE(build.engineChoice(), QStringLiteral("lualatex"));
+        QCOMPARE(build.engine(), QStringLiteral("lualatex"));
+        QVERIFY(!QFileInfo::exists(dir.filePath(QStringLiteral(".omatex/main.aux"))));
+        QTRY_VERIFY_WITH_TIMEOUT(build.state() != QLatin1String("running"), 90000);
+
+        build.chooseEngine(QStringLiteral("auto"));
+        QCOMPARE(build.engineChoice(), QStringLiteral("auto"));
+        QTRY_VERIFY_WITH_TIMEOUT(build.state() != QLatin1String("running"), 90000);
+        QCOMPARE(build.engine(), QStringLiteral("pdflatex"));
+    }
+
     void compilesAProject() {
         if (QStandardPaths::findExecutable(QStringLiteral("latexmk")).isEmpty())
             QSKIP("latexmk is not installed");
