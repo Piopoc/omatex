@@ -5,6 +5,8 @@ the left, its PDF on the right, rebuilt with `latexmk` a moment after you stop
 typing. It starts from [Omawrite](https://github.com/omacom/omawrite) (MIT),
 Omarchy's Markdown writer, and keeps its look, theme and keyboard feel.
 
+![omatex with a document on the left and its PDF on the right](docs/screenshot.png)
+
 ## What it does
 
 - LaTeX colouring: commands, environments, math (`$…$`, `\[…\]`,
