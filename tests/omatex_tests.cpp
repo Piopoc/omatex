@@ -915,6 +915,52 @@ private slots:
         QCOMPARE(text.mid(caret - 7, 8), QStringLiteral("\\title{}"));
     }
 
+    void ctrlReturnCompilesFromTheEditor() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        writeFile(dir.filePath(QStringLiteral("main.tex")), "\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n");
+        const QString mainQmlPath = QFINDTESTDATA("../src/Main.qml");
+        QVERIFY(!mainQmlPath.isEmpty());
+        Backend backend;
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(mainQmlPath));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QScopedPointer<QObject> object(component.create());
+        auto *window = qobject_cast<QQuickWindow *>(object.data());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        backend.open(QUrl::fromLocalFile(dir.filePath(QStringLiteral("main.tex"))));
+        QObject *editor = window->findChild<QObject *>(QStringLiteral("sourceEditor"));
+        QVERIFY(editor);
+        QTRY_VERIFY(editor->property("activeFocus").toBool());
+        auto *build = backend.build();
+        QTRY_VERIFY_WITH_TIMEOUT(build->state() != QLatin1String("running"), 90000);
+
+        QTest::qWait(1500);
+        QTRY_VERIFY_WITH_TIMEOUT(build->state() != QLatin1String("running"), 90000);
+        const int revision = build->pdfRevision();
+        auto *pages = window->findChild<QQuickItem *>(QStringLiteral("pdfPages"));
+        QVERIFY(pages);
+        const auto grabPages = [window, pages] {
+            const QRectF area = pages->mapRectToScene(QRectF(0, 0, pages->width(), pages->height()));
+            return window->grabWindow().copy(area.toRect());
+        };
+        QTest::qWait(500);
+        const QImage before = grabPages();
+
+        // An edit, then Ctrl+Return straight away: the pane shows it.
+        editor->setProperty("cursorPosition", 42);
+        QTest::keyClick(window, Qt::Key_X);
+        QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier);
+        QCOMPARE(build->state(), QStringLiteral("running"));
+        QTRY_VERIFY_WITH_TIMEOUT(build->state() != QLatin1String("running"), 90000);
+        QVERIFY(build->pdfRevision() > revision);
+        QTest::qWait(500);
+        QVERIFY(grabPages() != before);
+    }
+
     void choosesTheEngineAndBuildsFromScratch() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

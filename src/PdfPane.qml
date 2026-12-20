@@ -12,6 +12,8 @@ Item {
     property url source
     // Counts up with each build that wrote the PDF again.
     property int revision: 0
+    // Counts the loads, so that each has an address of its own.
+    property int loads: 0
     property string buildState: "idle"
     property var errors: []
     // Errors, then warnings and bad boxes: {file, line, message, severity}.
@@ -103,9 +105,11 @@ Item {
             second.source = "";
             return;
         }
+        // Each load gets its own address: page images are kept by address,
+        // so the same file under the same one would never be drawn again.
+        // The query leaves the local file it names as it is.
         var next = first.active ? second : first;
-        next.source = "";
-        next.source = source;
+        next.source = source.toString() + "?build=" + (++loads);
     }
 
     // Zooms about the middle of what is in view.
