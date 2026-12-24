@@ -29,7 +29,8 @@ jobs:
           pacman -S --noconfirm --needed base-devel cmake dbus \
             qt6-base qt6-declarative qt6-wayland qt6-webengine qmltermwidget \
             hicolor-icon-theme noto-fonts noto-fonts-cjk \
-            texlive-basic texlive-latex texlive-latexrecommended texlive-binextra
+            texlive-basic texlive-latex texlive-latexrecommended texlive-binextra \
+            texlive-fontsrecommended texlive-langitalian
 
       - name: Set up a user and a locale like a desktop's
         # Root can read any file, so tests about unreadable ones need an ordinary user, with a second group for tests that change a file's group; and the container generates no locale.

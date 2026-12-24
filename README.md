@@ -82,8 +82,10 @@ Omarchy's Markdown writer, and keeps its look, theme and keyboard feel.
 ## Requirements
 
 Qt 6 with QtQuick.Pdf (part of `qt6-webengine` on Arch), `qmltermwidget`,
-and a TeX distribution with `latexmk` (`texlive-basic` and `texlive-binextra`
-at least; `texlive-full` for everything).
+and a TeX distribution with `latexmk`: `texlive-basic` and `texlive-binextra`
+at least, plus `texlive-latex`, `texlive-latexrecommended`,
+`texlive-fontsrecommended` and `texlive-langitalian` for the `/doc` and
+`/slides` templates; `texlive-full` for everything.
 
 ## Build
 
