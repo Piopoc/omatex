@@ -23,13 +23,13 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - name: Install the package's dependencies
-        # The package lives in omarchy-pkgs, so its PKGBUILD is the one list of what the app needs and CI reads it rather than keeping a copy.
+      - name: Install the dependencies
+        # TeX is here for the tests that build a document: without latexmk and chktex they skip themselves.
         run: |
-          curl -fsSL "https://raw.githubusercontent.com/omacom/omarchy-pkgs/master/pkgbuilds/${{ github.event.repository.name }}/PKGBUILD" -o "$RUNNER_TEMP/PKGBUILD"
-          source "$RUNNER_TEMP/PKGBUILD"
-          deps=("${depends[@]}" "${makedepends[@]}" "${checkdepends[@]}")
-          pacman -S --noconfirm --needed base-devel cmake dbus "${deps[@]%%[<>=]*}"
+          pacman -S --noconfirm --needed base-devel cmake dbus \
+            qt6-base qt6-declarative qt6-wayland qt6-webengine qmltermwidget \
+            hicolor-icon-theme noto-fonts noto-fonts-cjk \
+            texlive-basic texlive-latex texlive-latexrecommended texlive-binextra
 
       - name: Set up a user and a locale like a desktop's
         # Root can read any file, so tests about unreadable ones need an ordinary user, with a second group for tests that change a file's group; and the container generates no locale.
